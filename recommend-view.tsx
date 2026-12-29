@@ -407,6 +407,61 @@ export function RecommendSection({
 					</Button>
 				</HRow>
 
+				{/* What are you going to be doing? Work categories, multi-select */}
+				<div data-recommend-work>
+					<VStack gap={8}>
+						<div>
+							<div style={{ fontSize: "13px", fontWeight: 700 }}>
+								What are you going to be doing? (pick one or more)
+							</div>
+							<div style={{ fontSize: "12px", opacity: 0.75, marginTop: "2px" }}>
+								Workloads re-rank the picks and, once selected, the top pick, using model research plus the
+								headroom, recent use and runway above.{workCategories.length > 0 ? ` ${rec.workWhy}` : ""}
+							</div>
+						</div>
+						<HRow gap={6}>
+							{WORK_CATEGORIES.map((each) => {
+								const active = workCategories.includes(each);
+								return (
+									<button
+										key={each}
+										type="button"
+										data-recommend-work-category={each}
+										data-recommend-work-active={active ? "true" : "false"}
+										aria-pressed={active}
+										onClick={() => toggleWork(each)}
+										style={chipStyle(active)}
+									>
+										{WORK_LABELS[each]}
+									</button>
+								);
+							})}
+						</HRow>
+						<HRow gap={8}>
+							{rec.workBest.map((wb) => {
+								const active = workCategories.includes(wb.category);
+								return (
+									<button
+										key={wb.category}
+										type="button"
+										data-recommend-work-best={wb.category}
+										onClick={() => toggleWork(wb.category)}
+										style={langCardStyle(active)}
+									>
+										<span style={{ fontSize: "11px", opacity: 0.7 }}>{WORK_SHORT[wb.category]}</span>
+										<strong style={{ fontSize: "12.5px" }}>{wb.pick !== null ? wb.pick.name : "—"}</strong>
+										<span style={{ fontSize: "11px", opacity: 0.75 }}>
+											{wb.pick !== null
+												? `${wb.pick.providerLabel}${wb.pick.workScore > 0 ? ` · fit ${Math.round(wb.pick.workScore)}` : ""}`
+												: ""}
+										</span>
+									</button>
+								);
+							})}
+						</HRow>
+					</VStack>
+				</div>
+
 				{/* At a glance: what is in use now, the top pick now, and the best alternative to save */}
 				<ModelGlance rec={rec} />
 
@@ -486,122 +541,6 @@ export function RecommendSection({
 					</VStack>
 				</div>
 
-				{/* The preferred model on each provider */}
-				<div>
-					<div style={{ fontSize: "13px", fontWeight: 700, marginBottom: "4px" }}>
-						{rec.preferredName} on your providers
-					</div>
-					<div style={{ overflowX: "auto", width: "100%" }}>
-						<table
-							data-recommend-routes
-							style={{ width: "100%", borderCollapse: "collapse", minWidth: "1100px" }}
-						>
-							<thead>
-								<tr>
-									<th style={TH_STYLE}>Provider</th>
-									<th style={TH_STYLE}>Status</th>
-									<th style={TH_STYLE}>Rate per 1M tokens</th>
-									<th style={TH_STYLE}>Available now</th>
-									<th style={TH_STYLE}>Recent use</th>
-									<th style={TH_STYLE}>Runway &amp; safety</th>
-									<th style={TH_STYLE}>Details</th>
-								</tr>
-							</thead>
-							<tbody>
-								{rec.routes.map((route) => (
-									<tr
-										key={route.provider}
-										data-recommend-route={route.provider}
-										data-recommend-route-status={route.status}
-										data-recommend-route-safety={route.safety}
-									>
-										<td style={TD_STYLE}>
-											<strong>{route.providerLabel}</strong>
-											{route.pickIds.length > 0 && (
-												<div style={{ fontSize: "11px", opacity: 0.7 }}>
-													<code>{route.pickIds[0]}</code>
-												</div>
-											)}
-										</td>
-										<td style={TD_STYLE}>
-											<RouteStatusBadge route={route} />
-										</td>
-										<td style={TD_STYLE}>{route.rateText !== "" ? route.rateText : "—"}</td>
-										<td style={TD_STYLE} data-recommend-route-available>
-											{route.availableText !== "" ? route.availableText : route.usageText || "—"}
-										</td>
-										<td style={TD_STYLE} data-recommend-route-recent>
-											{route.recentText !== "" ? route.recentText : "—"}
-										</td>
-										<td style={TD_STYLE} data-recommend-route-runway>
-											<div>{route.runwayText !== "" ? route.runwayText : "—"}</div>
-											<div style={{ fontSize: "11px", opacity: 0.72, marginTop: "2px" }}>
-												Safety {route.safety}/100
-											</div>
-										</td>
-										<td style={TD_STYLE}>{route.detail}</td>
-									</tr>
-								))}
-							</tbody>
-						</table>
-					</div>
-				</div>
-
-				{/* What are you going to be doing? Work categories, multi-select */}
-				<div data-recommend-work>
-					<VStack gap={8}>
-						<div>
-							<div style={{ fontSize: "13px", fontWeight: 700 }}>
-								What are you going to be doing? (pick one or more)
-							</div>
-							<div style={{ fontSize: "12px", opacity: 0.75, marginTop: "2px" }}>
-								Workloads re-rank the picks and, once selected, the top pick, using model research plus the
-								headroom, recent use and runway above.{workCategories.length > 0 ? ` ${rec.workWhy}` : ""}
-							</div>
-						</div>
-						<HRow gap={6}>
-							{WORK_CATEGORIES.map((each) => {
-								const active = workCategories.includes(each);
-								return (
-									<button
-										key={each}
-										type="button"
-										data-recommend-work-category={each}
-										data-recommend-work-active={active ? "true" : "false"}
-										aria-pressed={active}
-										onClick={() => toggleWork(each)}
-										style={chipStyle(active)}
-									>
-										{WORK_LABELS[each]}
-									</button>
-								);
-							})}
-						</HRow>
-						<HRow gap={8}>
-							{rec.workBest.map((wb) => {
-								const active = workCategories.includes(wb.category);
-								return (
-									<button
-										key={wb.category}
-										type="button"
-										data-recommend-work-best={wb.category}
-										onClick={() => toggleWork(wb.category)}
-										style={langCardStyle(active)}
-									>
-										<span style={{ fontSize: "11px", opacity: 0.7 }}>{WORK_SHORT[wb.category]}</span>
-										<strong style={{ fontSize: "12.5px" }}>{wb.pick !== null ? wb.pick.name : "—"}</strong>
-										<span style={{ fontSize: "11px", opacity: 0.75 }}>
-											{wb.pick !== null
-												? `${wb.pick.providerLabel}${wb.pick.workScore > 0 ? ` · fit ${Math.round(wb.pick.workScore)}` : ""}`
-												: ""}
-										</span>
-									</button>
-								);
-							})}
-						</HRow>
-					</VStack>
-				</div>
-
 				{/* Fallbacks for coding work */}
 				<div data-recommend-fallback>
 					<VStack gap={8}>
@@ -674,6 +613,66 @@ export function RecommendSection({
 							{rec.scoringNote}
 						</div>
 					</VStack>
+				</div>
+				{/* The preferred model on each provider */}
+				<div>
+					<div style={{ fontSize: "13px", fontWeight: 700, marginBottom: "4px" }}>
+						{rec.preferredName} on your providers
+					</div>
+					<div style={{ overflowX: "auto", width: "100%" }}>
+						<table
+							data-recommend-routes
+							style={{ width: "100%", borderCollapse: "collapse", minWidth: "1100px" }}
+						>
+							<thead>
+								<tr>
+									<th style={TH_STYLE}>Provider</th>
+									<th style={TH_STYLE}>Status</th>
+									<th style={TH_STYLE}>Rate per 1M tokens</th>
+									<th style={TH_STYLE}>Available now</th>
+									<th style={TH_STYLE}>Recent use</th>
+									<th style={TH_STYLE}>Runway &amp; safety</th>
+									<th style={TH_STYLE}>Details</th>
+								</tr>
+							</thead>
+							<tbody>
+								{rec.routes.map((route) => (
+									<tr
+										key={route.provider}
+										data-recommend-route={route.provider}
+										data-recommend-route-status={route.status}
+										data-recommend-route-safety={route.safety}
+									>
+										<td style={TD_STYLE}>
+											<strong>{route.providerLabel}</strong>
+											{route.pickIds.length > 0 && (
+												<div style={{ fontSize: "11px", opacity: 0.7 }}>
+													<code>{route.pickIds[0]}</code>
+												</div>
+											)}
+										</td>
+										<td style={TD_STYLE}>
+											<RouteStatusBadge route={route} />
+										</td>
+										<td style={TD_STYLE}>{route.rateText !== "" ? route.rateText : "—"}</td>
+										<td style={TD_STYLE} data-recommend-route-available>
+											{route.availableText !== "" ? route.availableText : route.usageText || "—"}
+										</td>
+										<td style={TD_STYLE} data-recommend-route-recent>
+											{route.recentText !== "" ? route.recentText : "—"}
+										</td>
+										<td style={TD_STYLE} data-recommend-route-runway>
+											<div>{route.runwayText !== "" ? route.runwayText : "—"}</div>
+											<div style={{ fontSize: "11px", opacity: 0.72, marginTop: "2px" }}>
+												Safety {route.safety}/100
+											</div>
+										</td>
+										<td style={TD_STYLE}>{route.detail}</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</div>
 				</div>
 			</VStack>
 		</Card>

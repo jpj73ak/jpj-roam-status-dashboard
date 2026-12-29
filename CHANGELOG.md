@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1]
+
+- **Top Pick Now layout**: moved the decision-making sections to the top of the tab — "What are you going to be doing?"
+  work categories (chips + best-fit cards), the at-a-glance strip, the answer banner and the ranked "Best next choice"
+  (language chips, summary cards and picks) now come before the detailed provider route table. The header + Refresh
+  stay first.
+
 ## [0.8.0]
 
 - **Top Pick Now: headroom, recent usage and runway drive the pick.** Each provider route now carries:

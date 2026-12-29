@@ -1,6 +1,6 @@
 {
 	"name": "ops-update-dashboard",
-	"version": "0.8.0",
+	"version": "0.8.1",
 	"description": "Read-only live VPS status dashboard: recommended provider/model now (DeepSeek V4.1 Flash 1214 verdict, fallback coding picks per language), host health (CPU, memory, disk, network graphs, running agents, top apps), OpenCode Go usage and per-model limits, Synthetic (Go plan) usage and model limits, and the pi-update.log update log — in page tabs.",
 	"repository": "github:jpj73ak/jpj-roam-status-dashboard",
 	"keywords": [
