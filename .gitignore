@@ -1,1 +1,12 @@
 node_modules/
+# local environment and secret files are never committed
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.log
+npm-debug.log*
+.DS_Store
+coverage/
+*.tsbuildinfo
