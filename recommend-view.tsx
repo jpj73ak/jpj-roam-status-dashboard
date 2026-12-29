@@ -462,6 +462,79 @@ export function RecommendSection({
 					</VStack>
 				</div>
 
+				{/* Fallbacks for coding work */}
+				<div data-recommend-fallback>
+					<VStack gap={8}>
+						<div>
+							<div style={{ fontSize: "13px", fontWeight: 700 }}>
+								Best next choice when DeepSeek isn&apos;t the right pick
+							</div>
+							<div style={{ fontSize: "12px", opacity: 0.75, marginTop: "2px" }}>
+								Ranked for coding in your languages
+								{rec.workCategories.length > 0
+									? ` + ${rec.workCategories.map((c) => WORK_SHORT[c]).join(" + ")}`
+									: ""}
+								. {rec.profileWhy}
+								{rec.workCategories.length > 0 ? ` ${rec.workWhy}` : ""}
+							</div>
+						</div>
+						<HRow gap={6}>
+							{LANGUAGE_PROFILES.map((each) => (
+								<button
+									key={each}
+									type="button"
+									data-recommend-profile={each}
+									data-recommend-profile-active={each === profile ? "true" : "false"}
+									aria-pressed={each === profile}
+									onClick={() => setProfile(each)}
+									style={chipStyle(each === profile)}
+								>
+									{PROFILE_LABELS[each]}
+								</button>
+							))}
+						</HRow>
+						<HRow gap={8}>
+							{rec.languageBest.map((lb) => (
+								<button
+									key={lb.profile}
+									type="button"
+									data-recommend-language-best={lb.profile}
+									onClick={() => setProfile(lb.profile)}
+									style={langCardStyle(profile === lb.profile)}
+								>
+									<span style={{ fontSize: "11px", opacity: 0.7 }}>{lb.label}</span>
+									<strong style={{ fontSize: "12.5px" }}>{lb.pick !== null ? lb.pick.name : "—"}</strong>
+									<span style={{ fontSize: "11px", opacity: 0.75 }}>
+										{lb.pick !== null ? lb.pick.providerLabel : ""}
+									</span>
+								</button>
+							))}
+						</HRow>
+						<ol
+							data-recommend-picks
+							style={{
+								listStyle: "none",
+								padding: 0,
+								margin: 0,
+								display: "flex",
+								flexDirection: "column",
+								gap: "8px",
+							}}
+						>
+							{rec.picks.map((pick, index) => (
+								<PickRow key={`${pick.provider}:${pick.modelId}`} pick={pick} rank={index + 1} />
+							))}
+							{rec.picks.length === 0 && (
+								<li style={{ fontSize: "13px", opacity: 0.8, listStyle: "none" }}>
+									No other models are usable right now — check the provider tabs above.
+								</li>
+							)}
+						</ol>
+						<div style={{ fontSize: "11px", opacity: 0.65 }} data-recommend-note>
+							{rec.scoringNote}
+						</div>
+					</VStack>
+				</div>
 				{/* At a glance: what is in use now, the top pick now, and the best alternative to save */}
 				<ModelGlance rec={rec} />
 
@@ -541,79 +614,6 @@ export function RecommendSection({
 					</VStack>
 				</div>
 
-				{/* Fallbacks for coding work */}
-				<div data-recommend-fallback>
-					<VStack gap={8}>
-						<div>
-							<div style={{ fontSize: "13px", fontWeight: 700 }}>
-								Best next choice when DeepSeek isn&apos;t the right pick
-							</div>
-							<div style={{ fontSize: "12px", opacity: 0.75, marginTop: "2px" }}>
-								Ranked for coding in your languages
-								{rec.workCategories.length > 0
-									? ` + ${rec.workCategories.map((c) => WORK_SHORT[c]).join(" + ")}`
-									: ""}
-								. {rec.profileWhy}
-								{rec.workCategories.length > 0 ? ` ${rec.workWhy}` : ""}
-							</div>
-						</div>
-						<HRow gap={6}>
-							{LANGUAGE_PROFILES.map((each) => (
-								<button
-									key={each}
-									type="button"
-									data-recommend-profile={each}
-									data-recommend-profile-active={each === profile ? "true" : "false"}
-									aria-pressed={each === profile}
-									onClick={() => setProfile(each)}
-									style={chipStyle(each === profile)}
-								>
-									{PROFILE_LABELS[each]}
-								</button>
-							))}
-						</HRow>
-						<HRow gap={8}>
-							{rec.languageBest.map((lb) => (
-								<button
-									key={lb.profile}
-									type="button"
-									data-recommend-language-best={lb.profile}
-									onClick={() => setProfile(lb.profile)}
-									style={langCardStyle(profile === lb.profile)}
-								>
-									<span style={{ fontSize: "11px", opacity: 0.7 }}>{lb.label}</span>
-									<strong style={{ fontSize: "12.5px" }}>{lb.pick !== null ? lb.pick.name : "—"}</strong>
-									<span style={{ fontSize: "11px", opacity: 0.75 }}>
-										{lb.pick !== null ? lb.pick.providerLabel : ""}
-									</span>
-								</button>
-							))}
-						</HRow>
-						<ol
-							data-recommend-picks
-							style={{
-								listStyle: "none",
-								padding: 0,
-								margin: 0,
-								display: "flex",
-								flexDirection: "column",
-								gap: "8px",
-							}}
-						>
-							{rec.picks.map((pick, index) => (
-								<PickRow key={`${pick.provider}:${pick.modelId}`} pick={pick} rank={index + 1} />
-							))}
-							{rec.picks.length === 0 && (
-								<li style={{ fontSize: "13px", opacity: 0.8, listStyle: "none" }}>
-									No other models are usable right now — check the provider tabs above.
-								</li>
-							)}
-						</ol>
-						<div style={{ fontSize: "11px", opacity: 0.65 }} data-recommend-note>
-							{rec.scoringNote}
-						</div>
-					</VStack>
-				</div>
 				{/* The preferred model on each provider */}
 				<div>
 					<div style={{ fontSize: "13px", fontWeight: 700, marginBottom: "4px" }}>

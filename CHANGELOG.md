@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.8.2]
+
+- **Top Pick Now layout**: moved the "Best next choice when DeepSeek isn't the right pick" section (language chips, summary
+  cards and ranked picks) up right after the work categories, ahead of the at-a-glance strip, answer banner and provider
+  route table. Decision sections first; the detailed provider table last.
+
 ## [0.8.1]
 
 - **Top Pick Now layout**: moved the decision-making sections to the top of the tab — "What are you going to be doing?"
