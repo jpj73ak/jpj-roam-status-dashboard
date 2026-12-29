@@ -13,10 +13,11 @@ import type {
 	GoUsageWindow,
 	HostAgent,
 	OpenCodeGoInfo,
+	RecentUsage,
 	SyntheticInfo,
 	SyntheticModelInfo,
 } from "./contract.ts";
-import { formatUsd } from "./go-models.ts";
+import { formatCount, formatUsd } from "./go-models.ts";
 import { formatCountdown, formatMinute, nextPeakChange } from "./local-time.ts";
 import { formatTokens } from "./synthetic-models.ts";
 
@@ -431,6 +432,14 @@ export type ModelCapability = {
 	score: number;
 	/** 0–100 web/full-stack signal (Design Arena website/full-stack Elo), or null when unavailable. */
 	webScore: number | null;
+	/** 0–100 reasoning (Artificial Analysis intelligence, normalized). */
+	reasoning: number;
+	/** 0–100 coding-agent / tool-use strength (AA coding-agent, normalized). */
+	agent: number;
+	/** 0–100 software-engineering strength (AA engineering, normalized). */
+	engineering: number;
+	/** 0–100 creative / multimodal signal (reasoning + vision/image/video/audio keywords + web arenas). */
+	creative: number;
 	/** Research display name ("" for models outside the snapshot). */
 	name: string;
 	/** How the score was derived ("AA coding-agent 49 · …"). */
@@ -457,9 +466,23 @@ function capabilityFromResearch(r: ModelResearchRow): ModelCapability {
 	if (r.aaIntelligence !== null) parts.push(`AA intelligence ${r.aaIntelligence}`);
 	if (r.aaEngineering !== null) parts.push(`AA engineering ${r.aaEngineering}`);
 	if (r.arenaCodeElo !== null) parts.push(`Design Arena code ${r.arenaCodeElo}`);
+	const normalized = (v: number | null, fallback: number): number => (v === null ? fallback : clamp100(v * 1.75));
+	const reasoning = normalized(r.aaIntelligence, score);
+	const agent = normalized(r.aaCodingAgent, reasoning);
+	const engineering = normalized(r.aaEngineering, agent);
+	const creativeSignal = /vision|image|video|multimodal|audio|music|creative|graphic|design|3d/i.test(
+		`${r.note} ${r.name}`,
+	)
+		? 10
+		: 0;
+	const creative = clamp100(0.65 * reasoning + 0.2 * (webScore ?? reasoning) + creativeSignal);
 	return {
 		score: Math.round(score),
 		webScore,
+		reasoning: Math.round(reasoning),
+		agent: Math.round(agent),
+		engineering: Math.round(engineering),
+		creative: Math.round(creative),
 		name: r.name,
 		basis: parts.length > 0 ? parts.join(" · ") : "Editorial estimate (no benchmark entry)",
 		note: r.note,
@@ -479,6 +502,10 @@ export function capabilityFor(identifiers: readonly string[]): ModelCapability {
 	return {
 		score: 50,
 		webScore: null,
+		reasoning: 50,
+		agent: 50,
+		engineering: 50,
+		creative: 50,
 		name: "",
 		basis: "Not in the research snapshot — defaulted to a mid-range 50/100",
 		note: "",
@@ -523,6 +550,16 @@ export type ModelRouteInfo = {
 	waitReason: string;
 	localSessions: number;
 	localText: string;
+	/** What is left on the provider's quotas for this model right now. */
+	availableText: string;
+	/** Recent local Pi usage on this provider (last 7 days + last 24 hours). */
+	recentText: string;
+	/** Days until the route's planning ceiling at the recent pace, or null when steady/unknown. */
+	runwayDays: number | null;
+	/** Human explanation of the runway projection. */
+	runwayText: string;
+	/** Route safety 0–100: 55% headroom to the hard limit + 45% runway to the 80% planning ceiling. */
+	safety: number;
 };
 
 /** Synthetic quota windows that meter model usage (search/free-tool windows don't gate model requests). */
@@ -573,6 +610,264 @@ function placeholderRoute(
 		waitReason: "",
 		localSessions: 0,
 		localText: "",
+		availableText: "",
+		recentText: "",
+		runwayDays: null,
+		runwayText: "",
+		safety: 0,
+	};
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Headroom, recent use and runway: how long each provider keeps us going at the recent pace
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Plan against reaching 80% of a quota (comfortable margin), while hard blocking stays at 90% (or 85% allowance/cap). */
+const SAFE_CEILING_PCT = 80;
+/** A week of projected runway (to the planning ceiling) earns full runway marks in the safety score. */
+const RUNWAY_FULL_SCORE_DAYS = 7;
+/** Synthetic weekly credits regenerate 100% over a week (in +2% steps, ~14.3%/day). */
+const WEEKLY_REGEN_PCT_PER_DAY = 100 / 7;
+
+type RouteForecast = {
+	availableText: string;
+	recentText: string;
+	runwayDays: number | null;
+	runwayText: string;
+	safety: number;
+};
+
+function fmtShortDays(days: number): string {
+	if (!Number.isFinite(days)) return "—";
+	if (days >= 2) return `${days >= 10 ? Math.round(days) : Math.round(days * 10) / 10} days`;
+	const hours = Math.max(0, days) * 24;
+	if (hours >= 1) return `${hours >= 10 ? Math.round(hours) : Math.round(hours * 10) / 10}h`;
+	return `${Math.max(1, Math.round(hours * 60))}m`;
+}
+
+function hasRecentUsage(recent: RecentUsage): boolean {
+	return (
+		recent.tokens7d > 0 ||
+		recent.usd7d > 0 ||
+		recent.requests7d > 0 ||
+		recent.tokens24h > 0 ||
+		recent.usd24h > 0 ||
+		recent.requests24h > 0
+	);
+}
+
+function safetyScoreOf(headroom: number, runwayDays: number | null, hasRecent: boolean): number {
+	const runwayScore = runwayDays === null ? (hasRecent ? 1 : 0.6) : clamp01(runwayDays / RUNWAY_FULL_SCORE_DAYS);
+	return Math.round(100 * (0.55 * clamp01(headroom) + 0.45 * runwayScore) * 10) / 10;
+}
+
+function syntheticRecentText(recent: RecentUsage): string {
+	if (!hasRecentUsage(recent)) return "No Pi usage recorded in the last 7 days";
+	let text = `Last 7d: ${formatTokens(recent.tokens7d)} tokens · ${formatCount(recent.requests7d)} req · $${recent.usd7d.toFixed(2)} API value`;
+	if (recent.tokens24h > 0 || recent.usd24h > 0 || recent.requests24h > 0) {
+		text += ` · last 24h: ${formatTokens(recent.tokens24h)} tokens · ${formatCount(recent.requests24h)} req · $${recent.usd24h.toFixed(2)}`;
+	}
+	return text;
+}
+
+function goRecentText(recent: RecentUsage): string {
+	if (!hasRecentUsage(recent)) return "No Pi usage recorded in the last 7 days";
+	let text = `Last 7d: ${formatCount(recent.requests7d)} req · $${recent.usd7d.toFixed(2)}`;
+	if (recent.requests24h > 0 || recent.usd24h > 0) {
+		text += ` · last 24h: ${formatCount(recent.requests24h)} req · $${recent.usd24h.toFixed(2)}`;
+	}
+	return text;
+}
+
+/** Synthetic route forecast: weekly credit pool with regeneration, plus the model's monthly token allowance. */
+function syntheticForecast(
+	synth: SyntheticInfo,
+	model: SyntheticModelInfo,
+	weekly: SyntheticInfo["windows"][number] | undefined,
+	headroom: number,
+	allowanceRatio: number,
+): RouteForecast {
+	const recent = synth.recent;
+	const hasRecent = hasRecentUsage(recent);
+	const weekUsed = weekly?.usedPercent ?? 0;
+	const weekLeft = Math.max(0, 100 - weekUsed);
+	const allowLeft = Math.max(0, 100 - allowanceRatio * 100);
+	const allowParts: string[] = [];
+	if (weekly !== undefined) allowParts.push(`${weekly.label}: ${pctText(weekLeft)} left`);
+	if (model.goTokensPerMonth !== null) {
+		const tokensLeft = Math.max(0, model.goTokensPerMonth - model.piMonthTokens);
+		allowParts.push(
+			`${model.name} allowance: ${pctText(allowLeft)} left (${formatTokens(tokensLeft)} of ${formatTokens(model.goTokensPerMonth)} tokens/mo)`,
+		);
+	}
+	const availableText = allowParts.join(" · ") || "No quota windows reported";
+
+	const dailyTokens = Math.max(recent.tokens7d / 7, recent.tokens24h);
+	const dailyUsd = Math.max(recent.usd7d / 7, recent.usd24h);
+	let runwayDays: number | null = null;
+	let runwayText = "No recent Pi usage to project from";
+
+	if (weekly !== undefined) {
+		if (weekUsed >= 90) {
+			runwayDays = 0;
+			runwayText = `${weekly.label} is already at ${pctText(weekUsed)} (hard cutoff 90%)`;
+		} else if (!hasRecent) {
+			runwayText = "No recent Pi usage to project from";
+		} else if (weekUsed <= 0) {
+			runwayText = `${weekly.label} is full`;
+		} else {
+			// Calibrate the weekly pool's dollar size from how much of it the last 7 days of local usage consumed.
+			const poolUsd = recent.usd7d > 0 ? recent.usd7d / (weekUsed / 100) : 0;
+			const burnPctPerDay = poolUsd > 0 ? (dailyUsd / poolUsd) * 100 : 0;
+			const regen = WEEKLY_REGEN_PCT_PER_DAY;
+			if (burnPctPerDay > 0 && burnPctPerDay <= regen) {
+				runwayText = `Steady: weekly pool regenerates ~${regen.toFixed(1)}%/day vs ~${burnPctPerDay.toFixed(1)}%/day recent use`;
+			} else if (burnPctPerDay > 0) {
+				const toCeiling = Math.max(0, SAFE_CEILING_PCT - weekUsed);
+				if (toCeiling <= 0) {
+					runwayDays = 0;
+					runwayText = `Past the ${SAFE_CEILING_PCT}% planning line (${pctText(weekUsed)} used; hard cutoff 90%) — burning ~${burnPctPerDay.toFixed(1)}%/day vs ~${regen.toFixed(1)}%/day regen`;
+				} else {
+					const net = Math.max(0.01, burnPctPerDay - regen);
+					runwayDays = toCeiling / net;
+					runwayText = `~${fmtShortDays(runwayDays)} until ${weekly.label} reaches ${SAFE_CEILING_PCT}% at the recent pace (~${burnPctPerDay.toFixed(1)}%/day used vs ~${regen.toFixed(1)}%/day regen)`;
+				}
+			}
+		}
+	}
+
+	// The model's own monthly Go token allowance.
+	if (model.goTokensPerMonth !== null && model.goTokensPerMonth > 0 && dailyTokens > 0) {
+		const safeTokens = (SAFE_CEILING_PCT / 100) * model.goTokensPerMonth;
+		const remaining = safeTokens - model.piMonthTokens;
+		if (remaining <= 0) {
+			if (runwayDays === null || runwayDays > 0) {
+				runwayDays = 0;
+				runwayText = `Past the ${SAFE_CEILING_PCT}% planning line on ${model.name}'s monthly Go allowance (${pctText(allowanceRatio * 100)} used in Pi)`;
+			}
+		} else {
+			const allowDays = remaining / dailyTokens;
+			if (runwayDays === null || allowDays < runwayDays) {
+				runwayDays = allowDays;
+				runwayText = `~${fmtShortDays(allowDays)} until ${model.name} hits ${SAFE_CEILING_PCT}% of its monthly Go allowance at ${formatTokens(dailyTokens)} tokens/day`;
+			}
+		}
+	}
+
+	return {
+		availableText,
+		recentText: syntheticRecentText(recent),
+		runwayDays,
+		runwayText,
+		safety: safetyScoreOf(headroom, runwayDays, hasRecent),
+	};
+}
+
+/** One OpenCode Go window's runway to the planning ceiling before its reset. */
+function goWindowRunway(
+	label: string,
+	win: GoUsageWindow,
+	elapsedMs: number,
+	scope: string,
+	nowMs: number,
+): { days: number; text: string } | null {
+	if (win.status === "rate-limited") return { days: 0, text: `${label} meter is rate-limited` };
+	if (win.percent <= 0 || win.resetsAt === "") return null;
+	const resetsAt = Date.parse(win.resetsAt);
+	if (Number.isNaN(resetsAt)) return null;
+	const remainingMs = Math.max(0, resetsAt - nowMs);
+	const elapsedDays = Math.max(elapsedMs, 3600_000) / (24 * 3600_000);
+	const burnPctPerDay = win.percent / elapsedDays;
+	const resetInDays = remainingMs / (24 * 3600_000);
+	const toCeiling = SAFE_CEILING_PCT - win.percent;
+	if (toCeiling <= 0) {
+		return {
+			days: 0,
+			text: `${label} meter is at ${pctText(win.percent)}, past the ${SAFE_CEILING_PCT}% planning line (${scope}, resets in ${fmtShortDays(resetInDays)})`,
+		};
+	}
+	const days = toCeiling / burnPctPerDay;
+	if (days >= resetInDays) return null;
+	return {
+		days,
+		text: `~${fmtShortDays(days)} until the ${label} meter reaches ${SAFE_CEILING_PCT}% at ${scope} pace (~${burnPctPerDay.toFixed(1)}%/day; resets in ${fmtShortDays(resetInDays)})`,
+	};
+}
+
+/** OpenCode Go route forecast: shared 5h/weekly/monthly meters (elapsed average pace) plus the model's monthly cap. */
+function goForecast(
+	go: OpenCodeGoInfo,
+	model: GoModelInfo,
+	headroom: number,
+	capRatio: number,
+	capped: boolean,
+	nowMs: number,
+): RouteForecast {
+	const recent = go.recent;
+	const hasRecent = hasRecentUsage(recent);
+	const capLeftUsd = capped ? Math.max(0, (model.monthlyLimitGo ?? 0) - model.piMonthSpendUsd) : 0;
+	const allowParts = [
+		`weekly ${pctText(100 - go.weekly.percent)} left`,
+		`monthly ${pctText(100 - go.monthly.percent)} left`,
+		`5h ${pctText(100 - go.rolling.percent)} left`,
+		capped
+			? `${model.name} cap ${formatUsd(capLeftUsd)} of ${formatUsd(model.monthlyLimitGo ?? 0)} left`
+			: "unlimited model cap",
+	];
+	const availableText = allowParts.join(" · ");
+
+	const candidates: { days: number; text: string }[] = [];
+	const weekReset = Date.parse(go.weekly.resetsAt);
+	const weekElapsed = Number.isNaN(weekReset) ? 0 : 7 * 24 * 3600_000 - Math.max(0, weekReset - nowMs);
+	const week = goWindowRunway("weekly", go.weekly, weekElapsed, "this week's", nowMs);
+	if (week !== null) candidates.push(week);
+	const monthReset = Date.parse(go.monthly.resetsAt);
+	const monthElapsed =
+		go.monthlyStartMs !== null
+			? nowMs - go.monthlyStartMs
+			: Number.isNaN(monthReset)
+				? 0
+				: 30 * 24 * 3600_000 - Math.max(0, monthReset - nowMs);
+	const month = goWindowRunway("monthly", go.monthly, monthElapsed, "this month's", nowMs);
+	if (month !== null) candidates.push(month);
+	const rollReset = Date.parse(go.rolling.resetsAt);
+	const rollElapsed = Number.isNaN(rollReset) ? 0 : 5 * 3600_000 - Math.max(0, rollReset - nowMs);
+	const roll = goWindowRunway("5-hour", go.rolling, rollElapsed, "the 5-hour", nowMs);
+	if (roll !== null) candidates.push(roll);
+
+	if (capped && model.monthlyLimitGo !== null && model.pi7dSpendUsd > 0) {
+		const dailyModelUsd = model.pi7dSpendUsd / 7;
+		const toCeiling = (SAFE_CEILING_PCT / 100) * model.monthlyLimitGo - model.piMonthSpendUsd;
+		if (toCeiling <= 0) {
+			candidates.push({
+				days: 0,
+				text: `${model.name} is past ${SAFE_CEILING_PCT}% of its ${formatUsd(model.monthlyLimitGo)}/mo model cap (${pctText(capRatio * 100)} used in Pi)`,
+			});
+		} else {
+			const capDays = toCeiling / dailyModelUsd;
+			candidates.push({
+				days: capDays,
+				text: `~${fmtShortDays(capDays)} until ${model.name} hits ${SAFE_CEILING_PCT}% of its ${formatUsd(model.monthlyLimitGo)}/mo cap at $${dailyModelUsd.toFixed(2)}/day (7d average)`,
+			});
+		}
+	}
+
+	candidates.sort((a, b) => a.days - b.days);
+	const tightest = candidates[0] ?? null;
+	const runwayDays = tightest !== null ? tightest.days : null;
+	const runwayText =
+		tightest !== null
+			? tightest.text
+			: hasRecent
+				? `Resets outpace the recent burn — stays under the ${SAFE_CEILING_PCT}% planning line`
+				: "No recent Pi usage to project from";
+
+	return {
+		availableText,
+		recentText: goRecentText(recent),
+		runwayDays,
+		runwayText,
+		safety: safetyScoreOf(headroom, runwayDays, hasRecent),
 	};
 }
 
@@ -604,8 +899,8 @@ export function syntheticRoute(synth: SyntheticInfo, model: SyntheticModelInfo, 
 			? `${rateUsd(model.subInputPerM)} / ${rateUsd(model.subOutputPerM)} per M on the plan`
 			: `${rateUsd(model.inputPerM)} / ${rateUsd(model.outputPerM)} per M`;
 
-	const usageParts: string[] = [];
 	const weekly = windows.find((w) => w.id === "planWeekly" || w.id === "weeklyToken");
+	const usageParts: string[] = [];
 	if (weekly !== undefined) usageParts.push(`${weekly.label} ${pctText(weekly.usedPercent)} used`);
 	if (model.goTokensPerMonth !== null) {
 		usageParts.push(
@@ -619,6 +914,7 @@ export function syntheticRoute(synth: SyntheticInfo, model: SyntheticModelInfo, 
 		localParts.push(`${model.activeSessions} Pi session${model.activeSessions === 1 ? "" : "s"} on it`);
 	}
 	if (model.piMonthTokens > 0) localParts.push(`${formatTokens(model.piMonthTokens)} tokens in 30d`);
+	const forecast = syntheticForecast(synth, model, weekly, headroom, allowanceRatio);
 
 	const base: ModelRouteInfo = {
 		provider: "synthetic",
@@ -643,6 +939,7 @@ export function syntheticRoute(synth: SyntheticInfo, model: SyntheticModelInfo, 
 		waitReason: "",
 		localSessions: model.activeSessions,
 		localText: localParts.join(" · "),
+		...forecast,
 	};
 
 	if (!synth.configured) {
@@ -652,6 +949,7 @@ export function syntheticRoute(synth: SyntheticInfo, model: SyntheticModelInfo, 
 			statusLabel: "NOT CONFIGURED",
 			usableNow: false,
 			headroom: 0,
+			safety: 0,
 			detail: "No Synthetic API key found (models.json, auth.json or SYNTHETIC_API_KEY).",
 		};
 	}
@@ -662,6 +960,7 @@ export function syntheticRoute(synth: SyntheticInfo, model: SyntheticModelInfo, 
 			statusLabel: "ERROR",
 			usableNow: false,
 			headroom: 0,
+			safety: 0,
 			detail: synth.error !== "" ? `Synthetic request failed: ${synth.error}` : "Synthetic request failed.",
 		};
 	}
@@ -682,6 +981,7 @@ export function syntheticRoute(synth: SyntheticInfo, model: SyntheticModelInfo, 
 			waitMs,
 			waitUntilMs: untilMs,
 			waitReason: regen ? "plan regen" : `${worst.label} reset`,
+			safety: 0,
 			detail: `${worst.label} is ${pctText(worst.usedPercent)} used${
 				untilMs > 0
 					? ` — ${regen ? "next regen" : "resets"} at ${localClock(untilMs)} (in ${formatCountdown(waitMs)})`
@@ -695,6 +995,7 @@ export function syntheticRoute(synth: SyntheticInfo, model: SyntheticModelInfo, 
 			status: "quota",
 			statusLabel: "ALLOWANCE HIGH",
 			usableNow: false,
+			safety: 0,
 			detail: `${pctText(allowanceRatio * 100)} of its ${formatTokens(model.goTokensPerMonth)}/mo Go allowance is used in Pi (Pi-only estimate; resets with the monthly plan).`,
 		};
 	}
@@ -756,6 +1057,7 @@ export function goRoute(go: OpenCodeGoInfo, model: GoModelInfo, nowMs: number): 
 		model.activeSessions > 0
 			? `${model.activeSessions} Pi session${model.activeSessions === 1 ? "" : "s"} on it`
 			: "";
+	const forecast = goForecast(go, model, headroom, capRatio, capped, nowMs);
 
 	const base: ModelRouteInfo = {
 		provider: "opencode-go",
@@ -780,6 +1082,7 @@ export function goRoute(go: OpenCodeGoInfo, model: GoModelInfo, nowMs: number): 
 		waitReason: "",
 		localSessions: model.activeSessions,
 		localText,
+		...forecast,
 	};
 
 	if (!go.configured) {
@@ -790,6 +1093,7 @@ export function goRoute(go: OpenCodeGoInfo, model: GoModelInfo, nowMs: number): 
 			usableNow: false,
 			headroom: 0,
 			peakFactor: 1,
+			safety: 0,
 			detail: "No OpenCode Go provider or OPENCODE_API_KEY found on this machine.",
 		};
 	}
@@ -801,6 +1105,7 @@ export function goRoute(go: OpenCodeGoInfo, model: GoModelInfo, nowMs: number): 
 			usableNow: false,
 			headroom: 0,
 			peakFactor: 1,
+			safety: 0,
 			detail: go.error !== "" ? `OpenCode Go request failed: ${go.error}` : "OpenCode Go request failed.",
 		};
 	}
@@ -816,6 +1121,7 @@ export function goRoute(go: OpenCodeGoInfo, model: GoModelInfo, nowMs: number): 
 			status: rateLimited ? "limited" : "quota",
 			statusLabel: rateLimited ? `RATE LIMITED (${worst.label})` : `${worst.label.toUpperCase()} METER HIGH`,
 			usableNow: false,
+			safety: 0,
 			waitMs,
 			waitUntilMs: untilMs,
 			waitReason: `${worst.label} meter reset`,
@@ -832,6 +1138,7 @@ export function goRoute(go: OpenCodeGoInfo, model: GoModelInfo, nowMs: number): 
 			status: "quota",
 			statusLabel: "MODEL CAP HIGH",
 			usableNow: false,
+			safety: 0,
 			waitMs,
 			waitUntilMs: untilMs,
 			waitReason: "monthly billing reset",
@@ -870,10 +1177,10 @@ export function goRoute(go: OpenCodeGoInfo, model: GoModelInfo, nowMs: number): 
 // Fallback picks: the best next choice for coding work per language profile
 // ---------------------------------------------------------------------------------------------------------------
 
-export const LANGUAGE_PROFILES = ["general", "python", "typescript", "javascript", "rust", "go"] as const;
+export const LANGUAGE_PROFILES = ["general", "python", "typescript", "javascript", "rust", "go", "blood"] as const;
 export type LanguageProfile = (typeof LANGUAGE_PROFILES)[number];
-/** The five languages the owner writes code in, in display order. */
-export const WORK_LANGUAGES: readonly LanguageProfile[] = ["python", "typescript", "javascript", "rust", "go"];
+/** The languages the owner writes code in, in display order. */
+export const WORK_LANGUAGES: readonly LanguageProfile[] = ["python", "typescript", "javascript", "rust", "go", "blood"];
 
 export const PROFILE_LABELS: Record<LanguageProfile, string> = {
 	general: "All-round",
@@ -882,6 +1189,7 @@ export const PROFILE_LABELS: Record<LanguageProfile, string> = {
 	javascript: "JavaScript",
 	rust: "Rust",
 	go: "Go",
+	blood: "Blood",
 };
 
 type ProfileSpec = { capabilityWeight: number; webBlend: number; why: string };
@@ -923,6 +1231,11 @@ const PROFILE_SPECS: Record<LanguageProfile, ProfileSpec> = {
 		webBlend: 0.05,
 		why: "Values reliable code generation at high throughput for many packages and services.",
 	},
+	blood: {
+		capabilityWeight: 0.72,
+		webBlend: 0,
+		why: "A compile-time checked systems language (pre-alpha): weights the strongest coding models for precise edits and long context.",
+	},
 };
 
 export const PROFILE_WHY: Record<LanguageProfile, string> = {
@@ -932,7 +1245,62 @@ export const PROFILE_WHY: Record<LanguageProfile, string> = {
 	javascript: PROFILE_SPECS.javascript.why,
 	rust: PROFILE_SPECS.rust.why,
 	go: PROFILE_SPECS.go.why,
+	blood: PROFILE_SPECS.blood.why,
 };
+
+// ---------------------------------------------------------------------------------------------------------------
+// What are you going to be doing? Work categories (select any number)
+// ---------------------------------------------------------------------------------------------------------------
+
+export const WORK_CATEGORIES = ["agent", "research", "graphics", "music"] as const;
+export type WorkCategory = (typeof WORK_CATEGORIES)[number];
+
+export const WORK_LABELS: Record<WorkCategory, string> = {
+	agent: "Agent Programming Work",
+	research: "General Research",
+	graphics: "Building Video or Graphics",
+	music: "Music",
+};
+
+export const WORK_SHORT: Record<WorkCategory, string> = {
+	agent: "Agent Programming",
+	research: "General Research",
+	graphics: "Video & Graphics",
+	music: "Music",
+};
+
+export const WORK_WHY: Record<WorkCategory, string> = {
+	agent: "Weighs coding-agent / tool-use strength, engineering and strong code generation for autonomous multi-step work.",
+	research: "Weighs reasoning strength and long context for reading, synthesis and analysis.",
+	graphics: "Weighs reasoning plus vision / image / video / multimodal and design signals for visual work.",
+	music: "Weighs reasoning and creative / multimodal signals; neither provider lists a dedicated music model, so the strongest creative generalists win.",
+};
+
+/** 0–100 fit of one route for a work category, from the research snapshot's indices and context window. */
+export function workScore(route: ModelRouteInfo, category: WorkCategory): number {
+	const c = route.capability;
+	if (category === "agent") {
+		return clamp100(Math.round(0.45 * c.agent + 0.3 * c.engineering + 0.25 * c.score));
+	}
+	if (category === "research") {
+		const ctx = Math.min(100, (Math.log10(Math.max(route.contextWindow, 1000)) / Math.log10(1_000_000)) * 100);
+		return clamp100(Math.round(0.52 * c.reasoning + 0.28 * ctx + 0.2 * c.score));
+	}
+	if (category === "graphics") {
+		const signal = /vision|image|video|multimodal|design|graphic|3d/i.test(`${c.note} ${route.name}`) ? 8 : 0;
+		return clamp100(Math.round(0.4 * c.reasoning + 0.35 * c.creative + 0.25 * (c.webScore ?? c.score) + signal));
+	}
+	const signal = /audio|music|creative|multimodal/i.test(`${c.note} ${route.name}`) ? 8 : 0;
+	return clamp100(Math.round(0.5 * c.reasoning + 0.5 * c.creative + signal));
+}
+
+function workWhyFor(categories: readonly WorkCategory[]): string {
+	return categories.map((c) => WORK_WHY[c]).join(" ");
+}
+
+function workLabelsText(categories: readonly WorkCategory[]): string {
+	return categories.map((c) => WORK_SHORT[c]).join(" + ");
+}
 
 export type RecommendPick = {
 	provider: ProviderId;
@@ -953,6 +1321,10 @@ export type RecommendPick = {
 	contextText: string;
 	localText: string;
 	pickHint: string;
+	/** 0–100 fit for the selected work categories, or 0 when none selected. */
+	workScore: number;
+	/** Short workload-fit line when work categories are selected. */
+	workText: string;
 };
 
 function pickHintFor(provider: ProviderId, pickIds: readonly string[], modelId: string): string {
@@ -978,14 +1350,20 @@ function econWord(route: ModelRouteInfo): string {
 	return "burns quota faster";
 }
 
-function scoreRoute(route: ModelRouteInfo, spec: ProfileSpec): RecommendPick {
+function scoreRoute(route: ModelRouteInfo, spec: ProfileSpec, categories: readonly WorkCategory[] = []): RecommendPick {
 	const blend = route.capability.webScore !== null ? spec.webBlend : 0;
 	const cap = route.capability.score;
-	const effectiveCapability =
+	let effectiveCapability =
 		blend > 0 && route.capability.webScore !== null ? (1 - blend) * cap + blend * route.capability.webScore : cap;
-	const score =
-		(effectiveCapability * spec.capabilityWeight + route.economy * (1 - spec.capabilityWeight)) *
-		(0.55 + 0.45 * route.headroom);
+	let capabilityWeight = spec.capabilityWeight;
+	let work = 0;
+	if (categories.length > 0) {
+		work = categories.reduce((sum, c) => sum + workScore(route, c), 0) / categories.length;
+		effectiveCapability = 0.25 * effectiveCapability + 0.75 * work;
+		capabilityWeight = Math.max(capabilityWeight, 0.85);
+	}
+	const safetyFactor = 0.7 + 0.3 * (route.safety / 100);
+	const score = (effectiveCapability * capabilityWeight + route.economy * (1 - capabilityWeight)) * safetyFactor;
 	return {
 		provider: route.provider,
 		providerLabel: route.providerLabel,
@@ -1005,6 +1383,11 @@ function scoreRoute(route: ModelRouteInfo, spec: ProfileSpec): RecommendPick {
 		contextText: contextText(route.contextWindow),
 		localText: route.localText,
 		pickHint: pickHintFor(route.provider, route.pickIds, route.modelId),
+		workScore: Math.round(work * 10) / 10,
+		workText:
+			categories.length > 0
+				? `Fit for ${workLabelsText(categories)}: ${Math.round(work)}/100 (headroom ${Math.round(route.headroom * 100)}%, safety ${route.safety}/100)`
+				: "",
 	};
 }
 
@@ -1108,10 +1491,14 @@ function familyKey(name: string): string {
 		.trim();
 }
 
-function rankPicks(candidates: readonly ModelRouteInfo[], profile: LanguageProfile): RecommendPick[] {
+function rankPicks(
+	candidates: readonly ModelRouteInfo[],
+	profile: LanguageProfile,
+	categories: readonly WorkCategory[] = [],
+): RecommendPick[] {
 	const spec = PROFILE_SPECS[profile];
 	const ranked = candidates
-		.map((r) => scoreRoute(r, spec))
+		.map((r) => scoreRoute(r, spec, categories))
 		.sort(
 			(a, b) =>
 				b.score - a.score || b.capability - a.capability || b.economy - a.economy || a.name.localeCompare(b.name),
@@ -1154,7 +1541,7 @@ export type InUseModel = {
 
 /** The model to use right now: the preferred model when usable, else the best fallback pick. */
 export type TopPickSummary = {
-	kind: "preferred" | "fallback" | "none";
+	kind: "preferred" | "fallback" | "workload" | "none";
 	provider: ProviderId | null;
 	providerLabel: string;
 	modelId: string;
@@ -1168,7 +1555,13 @@ export type TopPickSummary = {
 	statusLabel: string;
 	/** True when this model is among the models in use now. */
 	inUse: boolean;
+	availableText: string;
+	recentText: string;
+	runwayText: string;
+	safety: number;
 };
+
+export type WorkBest = { category: WorkCategory; label: string; pick: RecommendPick | null };
 
 function matchSyntheticModel(models: readonly SyntheticModelInfo[], identifier: string): SyntheticModelInfo | null {
 	const key = modelKey(identifier);
@@ -1387,11 +1780,18 @@ export type RecommendResult = {
 	profileWhy: string;
 	/** Best fallback picks for `profile`, highest score first (top 4). */
 	picks: RecommendPick[];
-	/** Best fallback pick for each of the owner's five languages. */
+	/** Best fallback pick for each of the owner's languages. */
 	languageBest: LanguageBest[];
+	/** Work categories selected (any number); empty means no workload weighting. */
+	workCategories: WorkCategory[];
+	workWhy: string;
+	/** Best usable model for each work category (with the chosen language profile). */
+	workBest: WorkBest[];
+	/** Best usable model for the selected category mix, or null when none are selected. */
+	workBestPick: RecommendPick | null;
 	/** Models currently set in Pi's non-archived sessions (busy first). */
 	inUse: InUseModel[];
-	/** What to use right now: the preferred model when usable, else the best fallback. */
+	/** What to use right now: the preferred model when usable (and the best fit for the selected work), else the best fit/fallback. */
 	topPick: TopPickSummary;
 	/** Best usable alternative for saving quota (capability ≥ 70, then cheapest on quota), or null. */
 	savePick: RecommendPick | null;
@@ -1408,8 +1808,9 @@ export function pickFallbacks(
 	nowMs: number,
 	profile: LanguageProfile,
 	limit = 4,
+	categories: readonly WorkCategory[] = [],
 ): RecommendPick[] {
-	return rankPicks(candidateRoutes(go, synth, nowMs), profile).slice(0, limit);
+	return rankPicks(candidateRoutes(go, synth, nowMs), profile, categories).slice(0, limit);
 }
 
 /**
@@ -1422,15 +1823,24 @@ export function computeRecommendation(
 	nowMs: number,
 	profile: LanguageProfile = "general",
 	agents: readonly HostAgent[] = [],
+	categories: readonly WorkCategory[] = [],
 ): RecommendResult {
 	const routes = preferredRoutes(go, synth, nowMs);
 	const candidates = candidateRoutes(go, synth, nowMs);
-	const picks = rankPicks(candidates, profile).slice(0, 4);
+	const usablePreferred = routes.filter((r) => r.usableNow);
+	const allUsable = [...candidates, ...usablePreferred];
+	const picks = rankPicks(candidates, profile, categories).slice(0, 4);
 	const languageBest: LanguageBest[] = WORK_LANGUAGES.map((each) => ({
 		profile: each,
 		label: PROFILE_LABELS[each],
-		pick: rankPicks(candidates, each)[0] ?? null,
+		pick: rankPicks(candidates, each, categories)[0] ?? null,
 	}));
+	const workBest: WorkBest[] = WORK_CATEGORIES.map((each) => ({
+		category: each,
+		label: WORK_SHORT[each],
+		pick: rankPicks(allUsable, profile, [each])[0] ?? null,
+	}));
+	const workBestPick = categories.length > 0 ? (rankPicks(allUsable, profile, categories)[0] ?? null) : null;
 	const fallback = picks[0] ?? null;
 	const fallbackText = fallback !== null ? `${fallback.name} on ${fallback.providerLabel}` : "";
 	const routeSummary = (skip: ModelRouteInfo | null): string =>
@@ -1438,6 +1848,18 @@ export function computeRecommendation(
 			.filter((r) => r !== skip && r.status !== "unconfigured" && r.status !== "missing")
 			.map((r) => `${r.providerLabel}: ${r.detail}`)
 			.join(" ");
+	const pickBySafety = (list: readonly ModelRouteInfo[]): ModelRouteInfo | null =>
+		[...list].sort(
+			(a, b) =>
+				b.safety - a.safety ||
+				b.headroom - a.headroom ||
+				(a.provider === "synthetic" ? -1 : 1) ||
+				a.name.localeCompare(b.name),
+		)[0] ?? null;
+	const pickIsPreferred = (pick: RecommendPick): boolean =>
+		pick.provider === "synthetic"
+			? modelKey(pick.modelId) === modelKey(PREFERRED_MODEL.syntheticSlug)
+			: (PREFERRED_MODEL.goIds as readonly string[]).includes(pick.modelId);
 
 	const inUse = collectInUseModels(go, synth, nowMs, agents);
 	const spec = PROFILE_SPECS[profile];
@@ -1447,9 +1869,38 @@ export function computeRecommendation(
 				u.provider === provider &&
 				(modelKey(u.modelId) === modelKey(modelId) || modelKey(u.name) === modelKey(name)),
 		);
+	const findUsableRoute = (provider: ProviderId, modelId: string): ModelRouteInfo | null =>
+		allUsable.find((r) => r.provider === provider && modelKey(r.modelId) === modelKey(modelId)) ?? null;
 	const finish = (part: Omit<RecommendResult, "inUse" | "topPick" | "savePick">): RecommendResult => {
 		let topPick: TopPickSummary;
-		if (part.bestRoute !== null) {
+		const deepseekPick = part.bestRoute !== null ? scoreRoute(part.bestRoute, spec, categories) : null;
+		const workWins =
+			categories.length > 0 &&
+			workBestPick !== null &&
+			!pickIsPreferred(workBestPick) &&
+			(deepseekPick === null || workBestPick.score >= deepseekPick.score + 1);
+		if (workWins && workBestPick !== null) {
+			const route = findUsableRoute(workBestPick.provider, workBestPick.modelId);
+			topPick = {
+				kind: "workload",
+				provider: workBestPick.provider,
+				providerLabel: workBestPick.providerLabel,
+				modelId: workBestPick.modelId,
+				pickId: workBestPick.pickId,
+				name: workBestPick.name,
+				badge: `BEST FOR ${workLabelsText(categories).toUpperCase()}`,
+				why: `${workBestPick.headline}${workBestPick.workText !== "" ? ` · ${workBestPick.workText}` : ""}`,
+				rateText: workBestPick.shortRateText,
+				pickHint: workBestPick.pickHint,
+				status: route?.status ?? "ok",
+				statusLabel: route?.statusLabel ?? "USE NOW",
+				inUse: inUseMatch(workBestPick.provider, workBestPick.modelId, workBestPick.name),
+				availableText: route?.availableText ?? "",
+				recentText: route?.recentText ?? "",
+				runwayText: route?.runwayText ?? "",
+				safety: route?.safety ?? 0,
+			};
+		} else if (part.bestRoute !== null) {
 			const best = part.bestRoute;
 			topPick = {
 				kind: "preferred",
@@ -1465,6 +1916,10 @@ export function computeRecommendation(
 				status: best.status,
 				statusLabel: best.statusLabel,
 				inUse: inUseMatch(best.provider, best.modelId, PREFERRED_MODEL.name),
+				availableText: best.availableText,
+				recentText: best.recentText,
+				runwayText: best.runwayText,
+				safety: best.safety,
 			};
 		} else if (fallback !== null) {
 			const route =
@@ -1483,6 +1938,10 @@ export function computeRecommendation(
 				status: route?.status ?? "ok",
 				statusLabel: route?.statusLabel ?? "USE NOW",
 				inUse: inUseMatch(fallback.provider, fallback.modelId, fallback.name),
+				availableText: route?.availableText ?? "",
+				recentText: route?.recentText ?? "",
+				runwayText: route?.runwayText ?? "",
+				safety: route?.safety ?? 0,
 			};
 		} else {
 			topPick = {
@@ -1499,15 +1958,29 @@ export function computeRecommendation(
 				status: "none",
 				statusLabel: "",
 				inUse: false,
+				availableText: "",
+				recentText: "",
+				runwayText: "",
+				safety: 0,
 			};
 		}
 		const saveRoute = bestSaveRoute(
 			candidates,
-			topPick.kind === "fallback" && topPick.provider !== null
-				? { provider: topPick.provider, modelId: topPick.modelId }
+			topPick.kind === "fallback" || topPick.kind === "workload"
+				? { provider: topPick.provider as ProviderId, modelId: topPick.modelId }
 				: null,
 		);
-		return { ...part, inUse, topPick, savePick: saveRoute !== null ? scoreRoute(saveRoute, spec) : null };
+		const workNote =
+			topPick.kind === "workload"
+				? ` For ${workLabelsText(categories)} the best fit right now is ${topPick.name} on ${topPick.providerLabel}${workBestPick?.workText !== undefined && workBestPick.workText !== "" ? ` (${workBestPick.workText})` : ""}.`
+				: "";
+		return {
+			...part,
+			detail: `${part.detail}${workNote}`,
+			inUse,
+			topPick,
+			savePick: saveRoute !== null ? scoreRoute(saveRoute, spec) : null,
+		};
 	};
 
 	const okRoutes = routes.filter((r) => r.status === "ok");
@@ -1520,19 +1993,29 @@ export function computeRecommendation(
 		profileWhy: PROFILE_WHY[profile],
 		picks,
 		languageBest,
+		workCategories: [...categories],
+		workWhy: categories.length > 0 ? workWhyFor(categories) : "",
+		workBest,
+		workBestPick,
 		scoringNote: SCORING_NOTE,
 	};
 
 	if (okRoutes.length > 0) {
-		const best = okRoutes[0] as ModelRouteInfo;
+		const best = pickBySafety(okRoutes) as ModelRouteInfo;
 		const others = routeSummary(best);
+		const compared = okRoutes
+			.filter((r) => r !== best)
+			.map((r) => `${r.providerLabel} safety ${r.safety}/100 (${r.runwayText})`)
+			.join("; ");
 		return finish({
 			...base,
 			verdict: "use",
 			level: "ok",
 			badge: "USE DEEPSEEK NOW",
 			headline: `Use ${PREFERRED_MODEL.name} now — on ${best.providerLabel}`,
-			detail: `${best.detail}${others !== "" ? ` ${others}` : ""}`,
+			detail: `${best.detail}${others !== "" ? ` ${others}` : ""}${
+				compared !== "" ? ` Picked ${best.providerLabel} by safety ${best.safety}/100 over ${compared}.` : ""
+			}`,
 			pickHint: pickHintFor(best.provider, best.pickIds, best.modelId),
 			bestRoute: best,
 			waitMs: 0,
@@ -1542,7 +2025,7 @@ export function computeRecommendation(
 	}
 
 	if (peakRoutes.length > 0) {
-		const best = peakRoutes[0] as ModelRouteInfo;
+		const best = pickBySafety(peakRoutes) as ModelRouteInfo;
 		const countdown = formatCountdown(best.waitMs);
 		const others = routeSummary(best);
 		return finish({

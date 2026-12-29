@@ -82,16 +82,31 @@ it("draws the dashboard app at its address for the owner with live data", async 
 		await page.browser.wait("document.querySelectorAll('[data-recommend-pick]').length >= 2");
 		const firstPick = (await page.browser.text("[data-recommend-pick='1']")).trim();
 		assert.match(firstPick, /In Pi pick /);
-		// A live language summary card exists for each of the five languages.
+		// A live language summary card exists for each of the six languages.
 		assert.equal(
 			await page.browser.evaluate<number>("document.querySelectorAll('[data-recommend-language-best]').length"),
-			5,
+			6,
 		);
 		// Choosing a language profile re-ranks the picks in the page.
 		await page.browser.click("[data-recommend-profile='rust']");
 		await page.browser.wait(
 			"document.querySelector(\"[data-recommend-profile='rust']\").getAttribute('data-recommend-profile-active') === 'true'",
 		);
+		// Blood is one of the language profiles, and each route shows its forecast data.
+		assert.ok(
+			await page.browser.evaluate("document.querySelector(\"[data-recommend-language-best='blood']\") !== null"),
+		);
+		assert.ok((await page.browser.text("[data-recommend-route='synthetic']")).includes("Safety"));
+		assert.ok(
+			(await page.browser.text("[data-recommend-route='synthetic']")).includes("Recent use") ||
+				(await page.browser.evaluate('document.querySelector("[data-recommend-route-recent]") !== null')),
+		);
+		// Workload categories can be picked together and re-rank the picks.
+		await page.browser.click("[data-recommend-work-category='music']");
+		await page.browser.wait(
+			"document.querySelector(\"[data-recommend-work-category='music']\").getAttribute('data-recommend-work-active') === 'true'",
+		);
+		assert.ok((await page.browser.text("[data-recommend-pick='1']")).includes("Fit for Music"));
 
 		// The OpenCode Go tab draws the live meters and lives in the address (`/-/go`).
 		await page.browser.click("[data-dashboard-tab='go']");

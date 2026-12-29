@@ -41,6 +41,7 @@ function baseGo(nowMs: number): OpenCodeGoInfo {
 		monthly: { status: "ok", percent: 24, resetsAt: new Date(nowMs + 20 * 86400_000).toISOString() },
 		monthlyStartMs: nowMs - 10 * 86400_000,
 		models: referenceGoModels(nowMs),
+		recent: { days: [], usd7d: 0, requests7d: 0, tokens7d: 0, usd24h: 0, requests24h: 0, tokens24h: 0 },
 		modelsLive: true,
 		limitsNote: "",
 		checkedAt: new Date(nowMs).toISOString(),
@@ -93,7 +94,18 @@ it("evaluates peak multipliers against UTC day/hour windows", () => {
 
 it("parses live /models, merges reference 5h estimates, estimates new models and applies local stats", () => {
 	const stats = new Map([
-		["glm-5.3", { monthSpendUsd: 4.25, spend5hUsd: 0.5, monthRequests: 42, activeSessions: 3, lastActivityMs: 123 }],
+		[
+			"glm-5.3",
+			{
+				monthSpendUsd: 4.25,
+				spend5hUsd: 0.5,
+				monthRequests: 42,
+				spend7dUsd: 1.5,
+				requests7d: 12,
+				activeSessions: 3,
+				lastActivityMs: 123,
+			},
+		],
 	]);
 	const models = parseOpenCodeGoModels(
 		{
@@ -136,6 +148,8 @@ it("parses live /models, merges reference 5h estimates, estimates new models and
 	assert.equal(glm.est5hEstimated, false);
 	assert.equal(glm.description, "Flagship GLM model for long-horizon coding");
 	assert.equal(glm.piMonthSpendUsd, 4.25);
+	assert.equal(glm.pi7dSpendUsd, 1.5);
+	assert.equal(glm.pi7dRequests, 12);
 	assert.equal(glm.activeSessions, 3);
 	const fresh = byId(models, "brand-new-coder");
 	assert.equal(fresh.est5hEstimated, true);

@@ -155,11 +155,31 @@ it("groups aliases under their canonical model and merges live prices with the G
 	const stats = new Map<string, SyntheticLocalModelStats>([
 		[
 			"syn:large:text",
-			{ monthTokens: 1000, monthRequests: 3, monthUsd: 0.5, requests5h: 1, activeSessions: 2, lastActivityMs: 100 },
+			{
+				monthTokens: 1000,
+				monthRequests: 3,
+				monthUsd: 0.5,
+				requests5h: 1,
+				tokens7d: 1000,
+				usd7d: 0.5,
+				requests7d: 3,
+				activeSessions: 2,
+				lastActivityMs: 100,
+			},
 		],
 		[
 			"hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
-			{ monthTokens: 500, monthRequests: 1, monthUsd: 0.25, requests5h: 0, activeSessions: 1, lastActivityMs: 200 },
+			{
+				monthTokens: 500,
+				monthRequests: 1,
+				monthUsd: 0.25,
+				requests5h: 0,
+				tokens7d: 500,
+				usd7d: 0.25,
+				requests7d: 1,
+				activeSessions: 1,
+				lastActivityMs: 200,
+			},
 		],
 	]);
 	const models = parseSyntheticModels(LIVE_MODELS, stats);
@@ -234,6 +254,7 @@ function synthFixture(windows: SyntheticInfo["windows"], models?: SyntheticModel
 		plan: "Go subscription",
 		windows,
 		models: models ?? referenceSyntheticModels(),
+		recent: { days: [], usd7d: 0, requests7d: 0, tokens7d: 0, usd24h: 0, requests24h: 0, tokens24h: 0 },
 		modelsLive: true,
 		limitsNote: "",
 		checkedAt: "2026-12-29T00:00:00.000Z",

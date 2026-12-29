@@ -35,6 +35,7 @@ function baseGo(nowMs: number, overrides: Partial<OpenCodeGoInfo> = {}): OpenCod
 		monthly: { status: "ok", percent: 47, resetsAt: "2027-01-23T20:51:03.000Z" },
 		monthlyStartMs: null,
 		models: referenceGoModels(nowMs),
+		recent: { days: [], usd7d: 0, requests7d: 0, tokens7d: 0, usd24h: 0, requests24h: 0, tokens24h: 0 },
 		modelsLive: false,
 		limitsNote: "",
 		checkedAt: "2026-12-29T02:30:00.000Z",
@@ -74,6 +75,7 @@ function baseSynth(overrides: Partial<SyntheticInfo> = {}): SyntheticInfo {
 			},
 		],
 		models: referenceSyntheticModels(),
+		recent: { days: [], usd7d: 0, requests7d: 0, tokens7d: 0, usd24h: 0, requests24h: 0, tokens24h: 0 },
 		modelsLive: false,
 		limitsNote: "",
 		checkedAt: "2026-12-29T02:30:00.000Z",
@@ -565,4 +567,143 @@ it("falls back to the best alternative as the top pick when DeepSeek is not usab
 	assert.equal(fallbackInUse[0]?.sessions, 3);
 	assert.equal(fallbackInUse[0]?.busy, 0);
 	assert.equal(fallbackInUse[0]?.offline, 0);
+});
+
+function recentUsage(patch: Partial<import("../contract.ts").RecentUsage> = {}) {
+	return {
+		days: [],
+		usd7d: 0,
+		requests7d: 0,
+		tokens7d: 0,
+		usd24h: 0,
+		requests24h: 0,
+		tokens24h: 0,
+		...patch,
+	};
+}
+
+it("uses headroom, recent use and runway to choose the provider for DeepSeek", () => {
+	// Synthetic weekly pool nearly gone and heavily used in the last 24h; OpenCode Go healthy.
+	const synthTight = withWindow(baseSynth(), "planWeekly", { usedPercent: 86, used: 86 });
+	const synthBusy = {
+		...synthTight,
+		recent: recentUsage({
+			usd7d: 15,
+			usd24h: 15,
+			tokens7d: 280e6,
+			tokens24h: 280e6,
+			requests7d: 1691,
+			requests24h: 1691,
+		}),
+	};
+	const goHealthy = baseGo(FLAT_TIME, {
+		rolling: { status: "ok", percent: 0, resetsAt: "2026-12-29T10:00:00.000Z" },
+		weekly: { status: "ok", percent: 30, resetsAt: "2027-01-04T00:00:00.000Z" },
+		monthly: { status: "ok", percent: 25, resetsAt: "2027-01-23T20:51:03.000Z" },
+		recent: recentUsage({ usd7d: 2, usd24h: 0.3, requests7d: 40, requests24h: 5 }),
+	});
+	const rec = computeRecommendation(goHealthy, synthBusy, FLAT_TIME);
+	assert.equal(rec.verdict, "use");
+	const synthRoute = rec.routes.find((r) => r.provider === "synthetic");
+	const goRouteInfo = rec.routes.find((r) => r.provider === "opencode-go");
+	assert.ok(synthRoute !== undefined && goRouteInfo !== undefined);
+	assert.ok(goRouteInfo.safety > synthRoute.safety, "the healthier route has the higher safety score");
+	assert.equal(rec.bestRoute?.provider, "opencode-go");
+	assert.equal(rec.topPick.kind, "preferred");
+	assert.equal(rec.topPick.provider, "opencode-go");
+	assert.match(rec.detail, /Picked OpenCode Go by safety/);
+	assert.match(synthRoute.runwayText, /Past the 80% planning line/);
+	assert.equal(synthRoute.runwayDays, 0);
+	assert.match(synthRoute.availableText, /Plan \/ week: 14% left/);
+	assert.match(synthRoute.availableText, /allowance: .* left/i);
+	assert.match(synthRoute.recentText, /Last 7d: 280M tokens/);
+	assert.match(synthRoute.recentText, /last 24h: 280M tokens/);
+	assert.match(goRouteInfo.availableText, /weekly 70% left/);
+	assert.match(goRouteInfo.availableText, /\$100 left|cap \$100\.00 of \$100 left/);
+	assert.match(goRouteInfo.recentText, /Last 7d: 40 req · \$2\.00/);
+	assert.ok(goRouteInfo.runwayText.length > 0);
+	assert.ok(goRouteInfo.safety > 0 && goRouteInfo.safety <= 100);
+	assert.ok(synthRoute.safety < goRouteInfo.safety);
+
+	// Synthetic healthy: its larger headroom and steady burn win.
+	const synthComfy = {
+		...withWindow(baseSynth(), "planWeekly", { usedPercent: 30, used: 30 }),
+		recent: recentUsage({ usd7d: 1, usd24h: 0.1, tokens7d: 12e6, tokens24h: 2e6, requests7d: 20, requests24h: 3 }),
+	};
+	const goTight = baseGo(FLAT_TIME, {
+		weekly: { status: "ok", percent: 86, resetsAt: "2027-01-04T00:00:00.000Z" },
+		recent: recentUsage({ usd7d: 30, requests7d: 300 }),
+	});
+	const reverse = computeRecommendation(goTight, synthComfy, FLAT_TIME);
+	assert.equal(reverse.bestRoute?.provider, "synthetic");
+	assert.match(reverse.detail, /Picked Synthetic Go by safety/);
+	const reverseSynth = reverse.routes.find((r) => r.provider === "synthetic");
+	assert.match(reverseSynth?.runwayText ?? "", /Steady|regenerates|hits 80%/);
+});
+
+it("tracks recent week usage and 7-day spend on models", () => {
+	const deepseek = baseGo(FLAT_TIME).models.find((m) => m.id === "deepseek-v4.1-flash");
+	assert.ok(deepseek !== undefined);
+	assert.equal(typeof deepseek.pi7dSpendUsd, "number");
+	assert.equal(typeof deepseek.pi7dRequests, "number");
+	const synthModel = baseSynth().models.find((m) => m.slug === "deepseek-ai/DeepSeek-V4.1-Flash-1214");
+	assert.ok(synthModel !== undefined);
+	assert.equal(typeof synthModel.pi7dTokens, "number");
+	assert.equal(typeof synthModel.pi7dUsd, "number");
+	assert.equal(typeof synthModel.pi7dRequests, "number");
+	const recent = baseGo(FLAT_TIME).recent;
+	assert.equal(recent.days.length, 0, "test fixtures default to an empty recent-usage placeholder");
+});
+
+it("includes Blood as a language profile alongside the existing languages", () => {
+	assert.ok(WORK_LANGUAGES.includes("blood"));
+	assert.equal(PROFILE_LABELS.blood, "Blood");
+	const rec = computeRecommendation(baseGo(FLAT_TIME), baseSynth(), FLAT_TIME, "blood");
+	assert.equal(rec.profileLabel, "Blood");
+	assert.equal(rec.languageBest.length, 6);
+	assert.ok(rec.languageBest.some((lb) => lb.profile === "blood" && lb.pick !== null));
+	assert.ok(pickFallbacks(baseGo(FLAT_TIME), baseSynth(), FLAT_TIME, "blood").length > 0);
+	// Blood weights coding strength highly, like Rust.
+	assert.match(rec.profileWhy, /compile-time checked systems language/i);
+});
+
+it("ranks picks by work categories and recommends a workload-specific top pick", () => {
+	const goOpen = baseGo(FLAT_TIME, {
+		rolling: { status: "ok", percent: 0, resetsAt: "2026-12-29T10:00:00.000Z" },
+		weekly: { status: "ok", percent: 0, resetsAt: "2027-01-04T00:00:00.000Z" },
+		monthly: { status: "ok", percent: 0, resetsAt: "2027-01-23T20:51:03.000Z" },
+	});
+	const base = computeRecommendation(goOpen, baseSynth(), FLAT_TIME);
+	assert.deepEqual(base.workCategories, []);
+	assert.equal(base.workBest.length, 4);
+	assert.deepEqual(
+		base.workBest.map((w) => w.category),
+		["agent", "research", "graphics", "music"],
+	);
+	assert.ok(base.workBest.every((w) => w.pick !== null));
+	assert.equal(base.workBestPick, null);
+	assert.equal(base.topPick.kind, "preferred");
+
+	const music = computeRecommendation(goOpen, baseSynth(), FLAT_TIME, "general", [], ["music"]);
+	assert.deepEqual(music.workCategories, ["music"]);
+	assert.match(music.workWhy, /creative/);
+	assert.ok(music.workBestPick !== null);
+	assert.match(music.workBestPick?.workText ?? "", /Fit for Music/);
+	assert.ok(music.picks.every((p) => p.workText.includes("Fit for Music")));
+	assert.equal(music.topPick.kind, "workload");
+	assert.equal(music.topPick.name, "Kimi K3");
+	assert.equal(music.topPick.badge, "BEST FOR MUSIC");
+	assert.match(music.detail, /For Music the best fit right now is Kimi K3/);
+
+	// Agent programming keeps DeepSeek as the pick (it is strong at agent work and cheaper).
+	const agent = computeRecommendation(goOpen, baseSynth(), FLAT_TIME, "general", [], ["agent"]);
+	assert.equal(agent.topPick.kind, "preferred");
+	assert.equal(agent.topPick.name, PREFERRED_MODEL.name);
+	assert.equal(agent.workBestPick?.name, PREFERRED_MODEL.name);
+
+	// Selecting two categories averages their fit and is reflected in the picks.
+	const both = computeRecommendation(goOpen, baseSynth(), FLAT_TIME, "general", [], ["agent", "research"]);
+	assert.deepEqual(both.workCategories, ["agent", "research"]);
+	assert.ok((both.workBestPick?.workScore ?? 0) > 0);
+	assert.ok(both.workBestPick !== null);
 });

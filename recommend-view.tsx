@@ -16,6 +16,10 @@ import {
 	PROFILE_LABELS,
 	type RecommendPick,
 	type RecommendResult,
+	WORK_CATEGORIES,
+	WORK_LABELS,
+	WORK_SHORT,
+	type WorkCategory,
 } from "./recommend.ts";
 import {
 	AMBER,
@@ -112,6 +116,11 @@ function PickRow({ pick, rank }: { pick: RecommendPick; rank: number }) {
 					{pick.localText !== "" ? ` · ${pick.localText}` : ""}
 				</div>
 				<div style={{ fontSize: "12px", opacity: 0.88 }}>{pick.usageText}</div>
+				{pick.workText !== "" && (
+					<div data-recommend-pick-work style={{ fontSize: "11.5px", opacity: 0.8 }}>
+						{pick.workText}
+					</div>
+				)}
 				<div style={{ fontSize: "11.5px", opacity: 0.7 }}>Coding strength: {pick.basis}</div>
 				<div style={{ fontSize: "12px" }}>
 					<code>{pick.pickHint}</code>
@@ -274,6 +283,26 @@ export function ModelGlance({ rec }: { rec: RecommendResult }) {
 						</HRow>
 						<div style={{ fontSize: "12px", lineHeight: 1.45 }}>{top.why}</div>
 						{top.rateText !== "" && <div style={{ fontSize: "12px", opacity: 0.85 }}>{top.rateText}</div>}
+						{top.availableText !== "" && (
+							<div data-recommend-top-pick-available style={{ fontSize: "11.5px", opacity: 0.8 }}>
+								{top.availableText}
+							</div>
+						)}
+						{top.recentText !== "" && (
+							<div data-recommend-top-pick-recent style={{ fontSize: "11.5px", opacity: 0.8 }}>
+								{top.recentText}
+							</div>
+						)}
+						{top.runwayText !== "" && (
+							<div data-recommend-top-pick-runway style={{ fontSize: "11.5px", opacity: 0.85 }}>
+								Runway: {top.runwayText}
+							</div>
+						)}
+						{top.safety > 0 && (
+							<div data-recommend-top-pick-safety style={{ fontSize: "11px", opacity: 0.7 }}>
+								Safety score: {top.safety}/100 (headroom + recent-use runway)
+							</div>
+						)}
 						{top.pickHint !== "" && (
 							<div style={{ fontSize: "11.5px" }}>
 								<code>{top.pickHint}</code>
@@ -333,7 +362,13 @@ export function RecommendSection({
 	agents?: readonly HostAgent[];
 }) {
 	const [profile, setProfile] = useState<LanguageProfile>("general");
-	const rec: RecommendResult = computeRecommendation(go, synth, now, profile, agents ?? []);
+	const [workCategories, setWorkCategories] = useState<WorkCategory[]>([]);
+	const toggleWork = (category: WorkCategory) => {
+		setWorkCategories((current) =>
+			current.includes(category) ? current.filter((c) => c !== category) : [...current, category],
+		);
+	};
+	const rec: RecommendResult = computeRecommendation(go, synth, now, profile, agents ?? [], workCategories);
 	const colors = adviceColors(rec.level);
 	const waiting = rec.waitMs > 0;
 
@@ -410,6 +445,28 @@ export function RecommendSection({
 						<div data-recommend-detail style={{ fontSize: "13.5px", lineHeight: 1.5 }}>
 							{rec.detail}
 						</div>
+						{rec.topPick.kind === "workload" && (
+							<div
+								data-recommend-work-answer
+								style={{
+									padding: "8px 10px",
+									borderRadius: "8px",
+									border: "1px solid rgba(3, 105, 161, 0.45)",
+									background: "rgba(3, 105, 161, 0.1)",
+									fontSize: "13px",
+									lineHeight: 1.5,
+								}}
+							>
+								<strong>{rec.topPick.badge}</strong> — switch to <strong>{rec.topPick.name}</strong> on{" "}
+								{rec.topPick.providerLabel}. {rec.topPick.why}
+								{rec.topPick.pickHint !== "" && (
+									<>
+										{" "}
+										<code>{rec.topPick.pickHint}</code>
+									</>
+								)}
+							</div>
+						)}
 						{waiting && (
 							<div data-recommend-wait style={{ fontSize: "13px" }}>
 								{rec.verdict === "wait" ? "DeepSeek is available again" : "Flat rate returns"} at{" "}
@@ -423,7 +480,8 @@ export function RecommendSection({
 							</div>
 						)}
 						<div style={{ fontSize: "11.5px", opacity: 0.7 }}>
-							Preferred model: <strong>{rec.preferredName}</strong> — this panel checks it first every time.
+							Preferred model: <strong>{rec.preferredName}</strong> — checked first every time; with a work
+							category selected, the best fit for that work can win instead.
 						</div>
 					</VStack>
 				</div>
@@ -433,41 +491,115 @@ export function RecommendSection({
 					<div style={{ fontSize: "13px", fontWeight: 700, marginBottom: "4px" }}>
 						{rec.preferredName} on your providers
 					</div>
-					<table data-recommend-routes style={{ width: "100%", borderCollapse: "collapse" }}>
-						<thead>
-							<tr>
-								<th style={TH_STYLE}>Provider</th>
-								<th style={TH_STYLE}>Status</th>
-								<th style={TH_STYLE}>Rate per 1M tokens</th>
-								<th style={TH_STYLE}>Quota / allowance</th>
-								<th style={TH_STYLE}>Details</th>
-							</tr>
-						</thead>
-						<tbody>
-							{rec.routes.map((route) => (
-								<tr
-									key={route.provider}
-									data-recommend-route={route.provider}
-									data-recommend-route-status={route.status}
-								>
-									<td style={TD_STYLE}>
-										<strong>{route.providerLabel}</strong>
-										{route.pickIds.length > 0 && (
-											<div style={{ fontSize: "11px", opacity: 0.7 }}>
-												<code>{route.pickIds[0]}</code>
-											</div>
-										)}
-									</td>
-									<td style={TD_STYLE}>
-										<RouteStatusBadge route={route} />
-									</td>
-									<td style={TD_STYLE}>{route.rateText !== "" ? route.rateText : "—"}</td>
-									<td style={TD_STYLE}>{route.usageText !== "" ? route.usageText : "—"}</td>
-									<td style={TD_STYLE}>{route.detail}</td>
+					<div style={{ overflowX: "auto", width: "100%" }}>
+						<table
+							data-recommend-routes
+							style={{ width: "100%", borderCollapse: "collapse", minWidth: "1100px" }}
+						>
+							<thead>
+								<tr>
+									<th style={TH_STYLE}>Provider</th>
+									<th style={TH_STYLE}>Status</th>
+									<th style={TH_STYLE}>Rate per 1M tokens</th>
+									<th style={TH_STYLE}>Available now</th>
+									<th style={TH_STYLE}>Recent use</th>
+									<th style={TH_STYLE}>Runway &amp; safety</th>
+									<th style={TH_STYLE}>Details</th>
 								</tr>
-							))}
-						</tbody>
-					</table>
+							</thead>
+							<tbody>
+								{rec.routes.map((route) => (
+									<tr
+										key={route.provider}
+										data-recommend-route={route.provider}
+										data-recommend-route-status={route.status}
+										data-recommend-route-safety={route.safety}
+									>
+										<td style={TD_STYLE}>
+											<strong>{route.providerLabel}</strong>
+											{route.pickIds.length > 0 && (
+												<div style={{ fontSize: "11px", opacity: 0.7 }}>
+													<code>{route.pickIds[0]}</code>
+												</div>
+											)}
+										</td>
+										<td style={TD_STYLE}>
+											<RouteStatusBadge route={route} />
+										</td>
+										<td style={TD_STYLE}>{route.rateText !== "" ? route.rateText : "—"}</td>
+										<td style={TD_STYLE} data-recommend-route-available>
+											{route.availableText !== "" ? route.availableText : route.usageText || "—"}
+										</td>
+										<td style={TD_STYLE} data-recommend-route-recent>
+											{route.recentText !== "" ? route.recentText : "—"}
+										</td>
+										<td style={TD_STYLE} data-recommend-route-runway>
+											<div>{route.runwayText !== "" ? route.runwayText : "—"}</div>
+											<div style={{ fontSize: "11px", opacity: 0.72, marginTop: "2px" }}>
+												Safety {route.safety}/100
+											</div>
+										</td>
+										<td style={TD_STYLE}>{route.detail}</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</div>
+				</div>
+
+				{/* What are you going to be doing? Work categories, multi-select */}
+				<div data-recommend-work>
+					<VStack gap={8}>
+						<div>
+							<div style={{ fontSize: "13px", fontWeight: 700 }}>
+								What are you going to be doing? (pick one or more)
+							</div>
+							<div style={{ fontSize: "12px", opacity: 0.75, marginTop: "2px" }}>
+								Workloads re-rank the picks and, once selected, the top pick, using model research plus the
+								headroom, recent use and runway above.{workCategories.length > 0 ? ` ${rec.workWhy}` : ""}
+							</div>
+						</div>
+						<HRow gap={6}>
+							{WORK_CATEGORIES.map((each) => {
+								const active = workCategories.includes(each);
+								return (
+									<button
+										key={each}
+										type="button"
+										data-recommend-work-category={each}
+										data-recommend-work-active={active ? "true" : "false"}
+										aria-pressed={active}
+										onClick={() => toggleWork(each)}
+										style={chipStyle(active)}
+									>
+										{WORK_LABELS[each]}
+									</button>
+								);
+							})}
+						</HRow>
+						<HRow gap={8}>
+							{rec.workBest.map((wb) => {
+								const active = workCategories.includes(wb.category);
+								return (
+									<button
+										key={wb.category}
+										type="button"
+										data-recommend-work-best={wb.category}
+										onClick={() => toggleWork(wb.category)}
+										style={langCardStyle(active)}
+									>
+										<span style={{ fontSize: "11px", opacity: 0.7 }}>{WORK_SHORT[wb.category]}</span>
+										<strong style={{ fontSize: "12.5px" }}>{wb.pick !== null ? wb.pick.name : "—"}</strong>
+										<span style={{ fontSize: "11px", opacity: 0.75 }}>
+											{wb.pick !== null
+												? `${wb.pick.providerLabel}${wb.pick.workScore > 0 ? ` · fit ${Math.round(wb.pick.workScore)}` : ""}`
+												: ""}
+										</span>
+									</button>
+								);
+							})}
+						</HRow>
+					</VStack>
 				</div>
 
 				{/* Fallbacks for coding work */}
@@ -478,7 +610,12 @@ export function RecommendSection({
 								Best next choice when DeepSeek isn&apos;t the right pick
 							</div>
 							<div style={{ fontSize: "12px", opacity: 0.75, marginTop: "2px" }}>
-								Ranked for coding in your languages. {rec.profileWhy}
+								Ranked for coding in your languages
+								{rec.workCategories.length > 0
+									? ` + ${rec.workCategories.map((c) => WORK_SHORT[c]).join(" + ")}`
+									: ""}
+								. {rec.profileWhy}
+								{rec.workCategories.length > 0 ? ` ${rec.workWhy}` : ""}
 							</div>
 						</div>
 						<HRow gap={6}>

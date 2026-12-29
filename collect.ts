@@ -15,6 +15,7 @@ import type {
 	GoUsageWindow,
 	LogInfo,
 	OpenCodeGoInfo,
+	RecentUsage,
 	SyntheticInfo,
 	SyntheticModelInfo,
 } from "./contract.ts";
@@ -33,6 +34,115 @@ export const UPDATE_LOG_PATH = "/home/pi_agent/pi-update.log";
 export const PI_AGENT_HOME = "/home/pi_agent";
 
 const MAX_LOG_BYTES = 512 * 1024;
+
+const DAY_MS = 24 * 3600 * 1000;
+const RECENT_DAYS = 7;
+
+type UsageBucket = { usd: number; requests: number; tokens: number };
+
+function roundUsd(n: number): number {
+	return Math.round(n * 1_000_000) / 1_000_000;
+}
+
+/** Start (UTC midnight) of the oldest of the last 7 UTC days counted as "recent". */
+function recentWindowStartMs(nowMs: number): number {
+	return Math.floor(nowMs / DAY_MS) * DAY_MS - (RECENT_DAYS - 1) * DAY_MS;
+}
+
+/** Empty recent usage (no days); used when a provider is unconfigured or its fetch failed. */
+export function emptyRecentUsage(): RecentUsage {
+	return {
+		days: [],
+		usd7d: 0,
+		requests7d: 0,
+		tokens7d: 0,
+		usd24h: 0,
+		requests24h: 0,
+		tokens24h: 0,
+	};
+}
+
+/**
+ * Collects last-7-UTC-days local usage day by day plus rolling 24-hour totals, so recommendations can show how
+ * much was used recently and project burn rates.
+ */
+class RecentUsageTracker {
+	private readonly dayBuckets = new Map<string, UsageBucket>();
+	private readonly last24h: UsageBucket = { usd: 0, requests: 0, tokens: 0 };
+	private readonly startMs: number;
+	private readonly floor24hMs: number;
+	private readonly nowMs: number;
+
+	constructor(nowMs: number) {
+		this.nowMs = nowMs;
+		this.startMs = recentWindowStartMs(nowMs);
+		this.floor24hMs = nowMs - DAY_MS;
+	}
+
+	add(ts: number, usd: number, tokens: number): void {
+		if (ts >= this.startMs) {
+			const date = new Date(ts).toISOString().slice(0, 10);
+			let b = this.dayBuckets.get(date);
+			if (b === undefined) {
+				b = { usd: 0, requests: 0, tokens: 0 };
+				this.dayBuckets.set(date, b);
+			}
+			b.usd += usd;
+			b.requests += 1;
+			b.tokens += tokens;
+		}
+		if (ts >= this.floor24hMs) {
+			this.last24h.usd += usd;
+			this.last24h.requests += 1;
+			this.last24h.tokens += tokens;
+		}
+	}
+
+	finish(): RecentUsage {
+		const base = Math.floor(this.nowMs / DAY_MS) * DAY_MS;
+		const days = [];
+		let usd7d = 0;
+		let requests7d = 0;
+		let tokens7d = 0;
+		for (let i = RECENT_DAYS - 1; i >= 0; i--) {
+			const date = new Date(base - i * DAY_MS).toISOString().slice(0, 10);
+			const b = this.dayBuckets.get(date);
+			const usd = roundUsd(b?.usd ?? 0);
+			const requests = b?.requests ?? 0;
+			const tokens = Math.round(b?.tokens ?? 0);
+			days.push({ date, usd, requests, tokens });
+			usd7d += usd;
+			requests7d += requests;
+			tokens7d += tokens;
+		}
+		return {
+			days,
+			usd7d: roundUsd(usd7d),
+			requests7d,
+			tokens7d,
+			usd24h: roundUsd(this.last24h.usd),
+			requests24h: this.last24h.requests,
+			tokens24h: Math.round(this.last24h.tokens),
+		};
+	}
+}
+
+/** Token count of one assistant response's usage block (totalTokens or input + output + cache). */
+function usageTokens(usage: unknown): number {
+	if (usage === null || typeof usage !== "object") return 0;
+	const u = usage as {
+		input?: unknown;
+		output?: unknown;
+		cacheRead?: unknown;
+		cacheWrite?: unknown;
+		totalTokens?: unknown;
+	};
+	if (typeof u.totalTokens === "number" && Number.isFinite(u.totalTokens) && u.totalTokens > 0) {
+		return u.totalTokens;
+	}
+	const count = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+	return count(u.input) + count(u.output) + count(u.cacheRead) + count(u.cacheWrite);
+}
 
 async function collectLog(logPath: string = UPDATE_LOG_PATH): Promise<LogInfo> {
 	const emptyParsed = { runs: [], lineCount: 0 };
@@ -111,15 +221,25 @@ export function collectGoLocalModelStats(args: {
 	workerStorePaths: string[];
 	monthlyStartMs: number | null;
 	nowMs: number;
-}): { stats: Map<string, GoLocalModelStats>; warning: string } {
+}): { stats: Map<string, GoLocalModelStats>; recent: RecentUsage; warning: string } {
 	const { providerId, monthlyStartMs, nowMs } = args;
 	const fiveHoursAgo = nowMs - 5 * 3600 * 1000;
 	const monthFloor = monthlyStartMs ?? nowMs - 30 * 24 * 3600 * 1000;
+	const sevenDayFloor = recentWindowStartMs(nowMs);
+	const tracker = new RecentUsageTracker(nowMs);
 	const stats = new Map<string, GoLocalModelStats>();
 	const entryOf = (id: string): GoLocalModelStats => {
 		let s = stats.get(id);
 		if (s === undefined) {
-			s = { monthSpendUsd: 0, spend5hUsd: 0, monthRequests: 0, activeSessions: 0, lastActivityMs: 0 };
+			s = {
+				monthSpendUsd: 0,
+				spend5hUsd: 0,
+				monthRequests: 0,
+				spend7dUsd: 0,
+				requests7d: 0,
+				activeSessions: 0,
+				lastActivityMs: 0,
+			};
 			stats.set(id, s);
 		}
 		return s;
@@ -159,10 +279,16 @@ export function collectGoLocalModelStats(args: {
 					if (ts <= 0 || ts < monthFloor) continue;
 					const cost = m.usage?.cost?.total;
 					const usd = typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : 0;
+					const tokens = usageTokens(m.usage);
 					const s = entryOf(m.model);
 					s.monthSpendUsd += usd;
 					s.monthRequests += 1;
 					if (ts >= fiveHoursAgo) s.spend5hUsd += usd;
+					if (ts >= sevenDayFloor) {
+						s.spend7dUsd += usd;
+						s.requests7d += 1;
+					}
+					tracker.add(ts, usd, tokens);
 				}
 			}
 		} catch {
@@ -213,6 +339,7 @@ export function collectGoLocalModelStats(args: {
 
 	return {
 		stats,
+		recent: tracker.finish(),
 		warning:
 			failedWorkerDbs > 0
 				? `${failedWorkerDbs} Pi worker database(s) could not be read for local spend estimates.`
@@ -401,7 +528,9 @@ export async function collectOpenCodeGo(options: OpenCodeGoCollectOptions = {}):
 	};
 	const fail = (error: string): OpenCodeGoInfo => {
 		const nowMs = Date.now();
-		const local = configured ? localSnapshotBits(null, nowMs) : { stats: undefined, warning: "" };
+		const local = configured
+			? localSnapshotBits(null, nowMs)
+			: { stats: undefined, recent: emptyRecentUsage(), warning: "" };
 		return {
 			configured,
 			ok: false,
@@ -410,6 +539,7 @@ export async function collectOpenCodeGo(options: OpenCodeGoCollectOptions = {}):
 			monthly: blankGoWindow(),
 			monthlyStartMs: null,
 			models: referenceGoModels(nowMs, local.stats),
+			recent: local.recent,
 			modelsLive: false,
 			limitsNote: local.warning,
 			checkedAt: new Date().toISOString(),
@@ -457,6 +587,7 @@ export async function collectOpenCodeGo(options: OpenCodeGoCollectOptions = {}):
 				monthly: blankGoWindow(),
 				monthlyStartMs: null,
 				models: referenceGoModels(Date.now()),
+				recent: emptyRecentUsage(),
 				modelsLive: false,
 				limitsNote: "",
 				checkedAt: new Date().toISOString(),
@@ -523,6 +654,7 @@ export async function collectOpenCodeGo(options: OpenCodeGoCollectOptions = {}):
 			...windows,
 			monthlyStartMs: monthStartMs,
 			models,
+			recent: local.recent,
 			modelsLive,
 			limitsNote,
 			checkedAt: new Date().toISOString(),
@@ -711,9 +843,11 @@ export function collectSyntheticLocalModelStats(args: {
 	conversationStorePaths: string[];
 	workerStorePaths: string[];
 	nowMs: number;
-}): { stats: Map<string, SyntheticLocalModelStats>; warning: string } {
+}): { stats: Map<string, SyntheticLocalModelStats>; recent: RecentUsage; warning: string } {
 	const monthFloor = args.nowMs - THIRTY_DAYS_MS;
 	const fiveHoursAgo = args.nowMs - 5 * 3600 * 1000;
+	const sevenDayFloor = recentWindowStartMs(args.nowMs);
+	const tracker = new RecentUsageTracker(args.nowMs);
 	const transcriptProviders = new Set(args.transcriptProviders);
 	const compatibleModelIds = new Set(args.compatibleModelIds);
 	const conversationProviders = new Set(args.conversationProviders);
@@ -721,7 +855,17 @@ export function collectSyntheticLocalModelStats(args: {
 	const entryOf = (id: string): SyntheticLocalModelStats => {
 		let s = stats.get(id);
 		if (s === undefined) {
-			s = { monthTokens: 0, monthRequests: 0, monthUsd: 0, requests5h: 0, activeSessions: 0, lastActivityMs: 0 };
+			s = {
+				monthTokens: 0,
+				monthRequests: 0,
+				monthUsd: 0,
+				requests5h: 0,
+				tokens7d: 0,
+				usd7d: 0,
+				requests7d: 0,
+				activeSessions: 0,
+				lastActivityMs: 0,
+			};
 			stats.set(id, s);
 		}
 		return s;
@@ -770,16 +914,7 @@ export function collectSyntheticLocalModelStats(args: {
 					if (typeof m.model !== "string" || !isSyntheticModel(m.provider, m.model)) continue;
 					const ts = typeof m.timestamp === "number" && Number.isFinite(m.timestamp) ? m.timestamp : 0;
 					if (ts <= 0 || ts < monthFloor) continue;
-					const count = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
-					const tokens =
-						typeof m.usage?.totalTokens === "number" &&
-						Number.isFinite(m.usage.totalTokens) &&
-						m.usage.totalTokens > 0
-							? m.usage.totalTokens
-							: count(m.usage?.input) +
-								count(m.usage?.output) +
-								count(m.usage?.cacheRead) +
-								count(m.usage?.cacheWrite);
+					const tokens = usageTokens(m.usage);
 					const cost = m.usage?.cost?.total;
 					const usd = typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : 0;
 					const s = entryOf(m.model);
@@ -787,6 +922,12 @@ export function collectSyntheticLocalModelStats(args: {
 					s.monthRequests += 1;
 					s.monthUsd += usd;
 					if (ts >= fiveHoursAgo) s.requests5h += 1;
+					if (ts >= sevenDayFloor) {
+						s.tokens7d += tokens;
+						s.usd7d += usd;
+						s.requests7d += 1;
+					}
+					tracker.add(ts, usd, tokens);
 				}
 			}
 		} catch {
@@ -843,6 +984,7 @@ export function collectSyntheticLocalModelStats(args: {
 
 	return {
 		stats,
+		recent: tracker.finish(),
 		warning:
 			failedWorkerDbs > 0
 				? `${failedWorkerDbs} Pi worker database(s) could not be read for local usage estimates.`
@@ -870,6 +1012,7 @@ export async function collectSynthetic(options: SyntheticCollectOptions = {}): P
 		plan: "",
 		windows: [],
 		models,
+		recent: emptyRecentUsage(),
 		modelsLive: false,
 		limitsNote: note,
 		checkedAt: new Date().toISOString(),
@@ -889,6 +1032,7 @@ export async function collectSynthetic(options: SyntheticCollectOptions = {}): P
 				plan: "",
 				windows: [],
 				models: referenceSyntheticModels(),
+				recent: emptyRecentUsage(),
 				modelsLive: false,
 				limitsNote: "",
 				checkedAt: new Date().toISOString(),
@@ -968,6 +1112,7 @@ export async function collectSynthetic(options: SyntheticCollectOptions = {}): P
 			plan: quota.plan,
 			windows: quota.windows,
 			models,
+			recent: local.recent,
 			modelsLive,
 			limitsNote,
 			checkedAt: new Date().toISOString(),
@@ -1040,6 +1185,7 @@ export function emptySnapshot(): DashboardSnapshot {
 			monthly: blankGoWindow(),
 			monthlyStartMs: null,
 			models: [],
+			recent: emptyRecentUsage(),
 			modelsLive: false,
 			limitsNote: "",
 			checkedAt: "",
@@ -1052,6 +1198,7 @@ export function emptySnapshot(): DashboardSnapshot {
 			plan: "",
 			windows: [],
 			models: [],
+			recent: emptyRecentUsage(),
 			modelsLive: false,
 			limitsNote: "",
 			checkedAt: new Date(now).toISOString(),

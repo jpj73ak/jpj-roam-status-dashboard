@@ -75,6 +75,30 @@ export const GoPeakWindowSchema = obj({
 });
 export type GoPeakWindow = Static<typeof GoPeakWindowSchema>;
 
+/** One UTC day of local Pi usage for a provider (from Pi transcripts; Pi-only estimates). */
+export const UsageDaySchema = obj({
+	/** UTC date, YYYY-MM-DD. */
+	date: str(),
+	/** Usage-based USD value of the day's assistant responses. */
+	usd: num(),
+	requests: int(),
+	tokens: num(),
+});
+export type UsageDay = Static<typeof UsageDaySchema>;
+
+/** Recent local Pi usage for one provider: the last 7 UTC days by day, with 7-day and 24-hour totals. */
+export const RecentUsageSchema = obj({
+	/** Up to the last 7 UTC days, oldest first, zero days filled in. */
+	days: arr(UsageDaySchema),
+	usd7d: num(),
+	requests7d: int(),
+	tokens7d: num(),
+	usd24h: num(),
+	requests24h: int(),
+	tokens24h: num(),
+});
+export type RecentUsage = Static<typeof RecentUsageSchema>;
+
 /** Per-model monthly dollar cap, estimated 5-hour throughput, token rates and local Pi usage for one Go model. */
 export const GoModelInfoSchema = obj({
 	id: str(),
@@ -116,6 +140,10 @@ export const GoModelInfoSchema = obj({
 	pi5hSpendUsd: num(),
 	/** Local Pi assistant responses on this model this billing month. */
 	piMonthRequests: int(),
+	/** Local Pi spend on this model in the last 7 days. */
+	pi7dSpendUsd: num(),
+	/** Local Pi assistant responses on this model in the last 7 days. */
+	pi7dRequests: int(),
 	/** Non-archived Pi conversations currently set to this model. */
 	activeSessions: int(),
 	/** Last activity timestamp (epoch ms) among Pi conversations using it, or 0. */
@@ -134,6 +162,8 @@ export const OpenCodeGoInfoSchema = obj({
 	monthlyStartMs: nullable(num()),
 	/** Per-model limits/rates (live from /models merged with reference data, or reference fallback). */
 	models: arr(GoModelInfoSchema),
+	/** Recent local Pi usage on OpenCode Go (last 7 days by day + 7d/24h totals). */
+	recent: RecentUsageSchema,
 	/** True when per-model limits/rates came from live /models rather than the built-in reference. */
 	modelsLive: bool(),
 	/** Non-fatal note when per-model data or local usage estimates were degraded. */
@@ -144,6 +174,7 @@ export const OpenCodeGoInfoSchema = obj({
 });
 
 export type GoUsageWindow = Static<typeof GoUsageWindowSchema>;
+
 export type GoModelInfo = Static<typeof GoModelInfoSchema>;
 export type OpenCodeGoInfo = Static<typeof OpenCodeGoInfoSchema>;
 
@@ -208,6 +239,12 @@ export const SyntheticModelInfoSchema = obj({
 	piMonthUsd: num(),
 	/** Local Pi assistant responses on this model in the last 5 hours. */
 	pi5hRequests: int(),
+	/** Local Pi tokens billed on this model in the last 7 days. */
+	pi7dTokens: num(),
+	/** Local Pi usage-based USD value on this model in the last 7 days. */
+	pi7dUsd: num(),
+	/** Local Pi assistant responses on this model in the last 7 days. */
+	pi7dRequests: int(),
 	/** Non-archived Pi conversations currently set to this model (or an alias). */
 	activeSessions: int(),
 	/** Last activity timestamp (epoch ms) among Pi conversations using it, or 0. */
@@ -226,6 +263,8 @@ export const SyntheticInfoSchema = obj({
 	windows: arr(SyntheticWindowSchema),
 	/** Per-model Go plan allowance, rates and local Pi usage. */
 	models: arr(SyntheticModelInfoSchema),
+	/** Recent local Pi usage on Synthetic (last 7 days by day + 7d/24h totals). */
+	recent: RecentUsageSchema,
 	/** True when the model list came live from /openai/v1/models rather than the built-in reference. */
 	modelsLive: bool(),
 	/** Non-fatal note when per-model data or local usage estimates were degraded. */

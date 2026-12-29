@@ -864,19 +864,37 @@ function listIncludes(when: unknown, day: string): boolean {
 
 type BaseModel = Omit<
 	GoModelInfo,
-	"piMonthSpendUsd" | "pi5hSpendUsd" | "piMonthRequests" | "activeSessions" | "lastActivityMs"
+	| "piMonthSpendUsd"
+	| "pi5hSpendUsd"
+	| "piMonthRequests"
+	| "pi7dSpendUsd"
+	| "pi7dRequests"
+	| "activeSessions"
+	| "lastActivityMs"
 >;
 
 export type GoLocalModelStats = {
 	monthSpendUsd: number;
 	spend5hUsd: number;
 	monthRequests: number;
+	/** Spend in the last 7 days (for runway projections). */
+	spend7dUsd: number;
+	/** Requests in the last 7 days. */
+	requests7d: number;
 	activeSessions: number;
 	lastActivityMs: number;
 };
 
 function emptyLocalStats(): GoLocalModelStats {
-	return { monthSpendUsd: 0, spend5hUsd: 0, monthRequests: 0, activeSessions: 0, lastActivityMs: 0 };
+	return {
+		monthSpendUsd: 0,
+		spend5hUsd: 0,
+		monthRequests: 0,
+		spend7dUsd: 0,
+		requests7d: 0,
+		activeSessions: 0,
+		lastActivityMs: 0,
+	};
 }
 
 function roundMoney(n: number): number {
@@ -890,6 +908,8 @@ function withLocal(m: BaseModel, stats?: GoLocalModelStats): GoModelInfo {
 		piMonthSpendUsd: roundMoney(s.monthSpendUsd),
 		pi5hSpendUsd: roundMoney(s.spend5hUsd),
 		piMonthRequests: s.monthRequests,
+		pi7dSpendUsd: roundMoney(s.spend7dUsd),
+		pi7dRequests: s.requests7d,
 		activeSessions: s.activeSessions,
 		lastActivityMs: s.lastActivityMs,
 	};

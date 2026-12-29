@@ -96,6 +96,7 @@ it("shows OpenCode Go usage meters and a working Refresh button", async () => {
 				monthly: { status: "rate-limited", percent: 100, resetsAt: "2027-01-23T20:51:03.000Z" },
 				monthlyStartMs: Date.parse("2026-12-23T20:51:03.000Z"),
 				models: referenceGoModels(Date.parse("2026-12-27T03:00:00.000Z")),
+				recent: { days: [], usd7d: 0, requests7d: 0, tokens7d: 0, usd24h: 0, requests24h: 0, tokens24h: 0 },
 				modelsLive: true,
 				limitsNote: "",
 				checkedAt: "2026-12-27T03:00:00.000Z",
@@ -132,6 +133,7 @@ it("shows OpenCode Go not-configured and error states cleanly", async () => {
 				monthly: { status: "unknown", percent: 0, resetsAt: "" },
 				monthlyStartMs: null,
 				models: [],
+				recent: { days: [], usd7d: 0, requests7d: 0, tokens7d: 0, usd24h: 0, requests24h: 0, tokens24h: 0 },
 				modelsLive: false,
 				limitsNote: "",
 				checkedAt: "",
@@ -163,6 +165,7 @@ it("shows per-model limits, switch advice and highlight-on-target-click", async 
 				monthly: { status: "ok", percent: 25, resetsAt: "2027-01-23T20:51:03.000Z" },
 				monthlyStartMs: Date.parse("2026-12-23T20:51:03.000Z"),
 				models,
+				recent: { days: [], usd7d: 0, requests7d: 0, tokens7d: 0, usd24h: 0, requests24h: 0, tokens24h: 0 },
 				modelsLive: true,
 				limitsNote: "",
 				checkedAt: "2026-12-28T02:00:00.000Z",
@@ -208,6 +211,7 @@ it("shows off-peak models with the next peak start in the viewer's timezone", as
 				monthly: { status: "ok", percent: 15, resetsAt: "2027-01-23T20:51:03.000Z" },
 				monthlyStartMs: Date.parse("2026-12-23T20:51:03.000Z"),
 				models,
+				recent: { days: [], usd7d: 0, requests7d: 0, tokens7d: 0, usd24h: 0, requests24h: 0, tokens24h: 0 },
 				modelsLive: true,
 				limitsNote: "",
 				checkedAt: "2026-12-28T05:00:00.000Z",
@@ -270,6 +274,7 @@ it("shows Synthetic quota meters, advice, the Go plan table and highlight-on-tar
 					},
 				],
 				models,
+				recent: { days: [], usd7d: 0, requests7d: 0, tokens7d: 0, usd24h: 0, requests24h: 0, tokens24h: 0 },
 				modelsLive: true,
 				limitsNote: "",
 				checkedAt: "2026-12-29T00:00:00.000Z",
@@ -333,6 +338,7 @@ it("shows Synthetic not-configured and error states cleanly", async () => {
 				plan: "",
 				windows: [],
 				models: [],
+				recent: { days: [], usd7d: 0, requests7d: 0, tokens7d: 0, usd24h: 0, requests24h: 0, tokens24h: 0 },
 				modelsLive: false,
 				limitsNote: "",
 				checkedAt: "",
@@ -357,6 +363,7 @@ function recommendFixtures(now: number): { go: OpenCodeGoInfo; synth: SyntheticI
 			monthly: { status: "ok", percent: 47, resetsAt: "2027-01-23T20:51:03.000Z" },
 			monthlyStartMs: null,
 			models: referenceGoModels(now),
+			recent: { days: [], usd7d: 0, requests7d: 0, tokens7d: 0, usd24h: 0, requests24h: 0, tokens24h: 0 },
 			modelsLive: true,
 			limitsNote: "",
 			checkedAt: "2026-12-29T02:30:00.000Z",
@@ -392,6 +399,7 @@ function recommendFixtures(now: number): { go: OpenCodeGoInfo; synth: SyntheticI
 				},
 			],
 			models: referenceSyntheticModels(),
+			recent: { days: [], usd7d: 0, requests7d: 0, tokens7d: 0, usd24h: 0, requests24h: 0, tokens24h: 0 },
 			modelsLive: true,
 			limitsNote: "",
 			checkedAt: "2026-12-29T02:30:00.000Z",
@@ -427,6 +435,7 @@ it("shows a clear weekly credit pool note when the pool is nearly used while a m
 					},
 				],
 				models,
+				recent: { days: [], usd7d: 0, requests7d: 0, tokens7d: 0, usd24h: 0, requests24h: 0, tokens24h: 0 },
 				modelsLive: true,
 				limitsNote: "",
 				checkedAt: "2026-12-29T08:06:44.000Z",
@@ -571,7 +580,7 @@ it("shows the Top Pick Now verdict, DeepSeek routes and ranked coding fallbacks"
 		document.querySelector("[data-recommend-profile='general']")?.getAttribute("data-recommend-profile-active"),
 		"true",
 	);
-	assert.equal(document.querySelectorAll("[data-recommend-language-best]").length, 5);
+	assert.equal(document.querySelectorAll("[data-recommend-language-best]").length, 6);
 
 	// Picking the Rust profile re-ranks the list (capability weighs more than quota value there).
 	const before = picks[0]?.getAttribute("data-recommend-pick-model");
@@ -597,6 +606,67 @@ it("shows the Top Pick Now verdict, DeepSeek routes and ranked coding fallbacks"
 
 	await page.user.click(await page.screen.findByRole("button", { name: "Refresh" }));
 	assert.equal(refreshes, 1);
+});
+
+it("shows headroom, recent use and runway per route, Blood, and workload categories on Top Pick Now", async () => {
+	const page = await componentPage({ as: "owner" });
+	const now = Date.parse("2026-12-29T02:30:00.000Z");
+	const { go, synth } = recommendFixtures(now);
+	page.render(<RecommendSection go={go} synth={synth} now={now} onRefresh={() => {}} refreshing={false} />);
+	await page.screen.findByRole("heading", { name: "Recommended Provider / Model Now" });
+
+	// Each route row now shows what is available, recent use and runway/safety.
+	const synthRow = document.querySelector("[data-recommend-route='synthetic']");
+	assert.ok(synthRow !== null);
+	assert.notEqual(synthRow.getAttribute("data-recommend-route-safety"), null);
+	assert.ok((synthRow.querySelector("[data-recommend-route-available]")?.textContent ?? "").length > 0);
+	assert.ok((synthRow.querySelector("[data-recommend-route-runway]")?.textContent ?? "").includes("Safety"));
+	assert.ok((synthRow.querySelector("[data-recommend-route-recent]")?.textContent ?? "").length > 0);
+	// The top pick card carries the same forecast lines.
+	assert.ok(document.querySelector("[data-recommend-top-pick-safety]") !== null);
+	assert.ok(document.querySelector("[data-recommend-top-pick-runway]") !== null);
+
+	// Blood is a language profile with a summary card, like the other languages.
+	assert.equal(document.querySelectorAll("[data-recommend-language-best]").length, 6);
+	assert.ok(document.querySelector("[data-recommend-language-best='blood']") !== null);
+	await page.user.click(document.querySelector("[data-recommend-profile='blood']") as HTMLElement);
+	assert.equal(
+		document.querySelector("[data-recommend-profile='blood']")?.getAttribute("data-recommend-profile-active"),
+		"true",
+	);
+
+	// Workload categories: multi-select chips plus a best-fit card per category.
+	const categories = Array.from(document.querySelectorAll("[data-recommend-work-category]")).map((el) =>
+		el.getAttribute("data-recommend-work-category"),
+	);
+	assert.deepEqual(categories, ["agent", "research", "graphics", "music"]);
+	assert.equal(document.querySelectorAll("[data-recommend-work-best]").length, 4);
+	const firstPickBefore = document
+		.querySelector("[data-recommend-pick='1']")
+		?.getAttribute("data-recommend-pick-model");
+	await page.user.click(document.querySelector("[data-recommend-work-category='music']") as HTMLElement);
+	assert.equal(
+		document.querySelector("[data-recommend-work-category='music']")?.getAttribute("data-recommend-work-active"),
+		"true",
+	);
+	assert.match(document.querySelector("[data-recommend-fallback]")?.textContent ?? "", /Music/);
+	assert.ok(document.querySelector("[data-recommend-pick-work]") !== null);
+	assert.match(document.querySelector("[data-recommend-pick='1']")?.textContent ?? "", /Fit for Music/);
+	const firstPickAfter = document
+		.querySelector("[data-recommend-pick='1']")
+		?.getAttribute("data-recommend-pick-model");
+	assert.notEqual(firstPickAfter, firstPickBefore, "selecting Music re-ranks the picks");
+
+	// Selecting a second category keeps both active (multi-select).
+	await page.user.click(document.querySelector("[data-recommend-work-category='research']") as HTMLElement);
+	assert.equal(
+		document.querySelector("[data-recommend-work-category='music']")?.getAttribute("data-recommend-work-active"),
+		"true",
+	);
+	assert.equal(
+		document.querySelector("[data-recommend-work-category='research']")?.getAttribute("data-recommend-work-active"),
+		"true",
+	);
 });
 
 it("draws the registered dashboard app view with page tabs over the live snapshot", async () => {

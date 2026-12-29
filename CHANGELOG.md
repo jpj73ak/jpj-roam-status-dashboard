@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.8.0]
+
+- **Top Pick Now: headroom, recent usage and runway drive the pick.** Each provider route now carries:
+  - **Available now** (what is left on each quota for the model),
+  - **Recent use** (local Pi usage from worker transcripts: last 7 UTC days by day + rolling 24 hours, plus 7-day
+    per-model tokens/USD/requests),
+  - **Runway & safety** (projection to an **80% planning ceiling** instead of waiting for the 90% hard cutoff:
+    Synthetic weekly pool against its ~14.3%/day regeneration and monthly allowance against token burn; OpenCode Go
+    weekly/monthly/5h meters against their elapsed-window pace and reset times, plus the model's monthly cap against
+    its 7-day spend), and a 0–100 **safety score** (55% headroom + 45% runway).
+  - When both providers can serve DeepSeek, the higher safety score wins (Synthetic no longer wins by default); the
+    answer explains the choice, and fallback picks now use the safety factor in their score.
+- **What are you going to be doing?** Multi-select work categories — **Agent Programming Work**, **General
+  Research**, **Building Video or Graphics**, **Music** — re-rank the picks and can switch the top pick to the best
+  fit for the selected mix (e.g. Music picks Kimi K3, Research/Graphics pick SubQ Savant 1.4, Agent Programming keeps
+  DeepSeek when it is healthy and cheapest). Best-fit cards per category are clickable toggles.
+- **Blood** added as a language profile (and summary card) alongside Python, TypeScript, JavaScript, Rust and Go.
+- Snapshot: `RecentUsage` (days, 7d/24h totals) for OpenCode Go and Synthetic; `pi7dSpendUsd`/`pi7dRequests` on Go
+  models; `pi7dTokens`/`pi7dUsd`/`pi7dRequests` on Synthetic models.
+
 ## [0.7.1]
 
 - First public repository (`jpj73ak/jpj-roam-status-dashboard`) with a fresh git history: earlier commits and

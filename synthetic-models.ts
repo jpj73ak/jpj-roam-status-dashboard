@@ -216,6 +216,12 @@ export type SyntheticLocalModelStats = {
 	monthUsd: number;
 	/** Assistant responses in the last 5 hours. */
 	requests5h: number;
+	/** Tokens billed in the last 7 days. */
+	tokens7d: number;
+	/** Usage-based USD value in the last 7 days. */
+	usd7d: number;
+	/** Assistant responses in the last 7 days. */
+	requests7d: number;
 	activeSessions: number;
 	lastActivityMs: number;
 };
@@ -442,10 +448,23 @@ function sumLocal(
 	requests: number;
 	usd: number;
 	requests5h: number;
+	tokens7d: number;
+	usd7d: number;
+	requests7d: number;
 	activeSessions: number;
 	lastActivityMs: number;
 } {
-	const out = { tokens: 0, requests: 0, usd: 0, requests5h: 0, activeSessions: 0, lastActivityMs: 0 };
+	const out = {
+		tokens: 0,
+		requests: 0,
+		usd: 0,
+		requests5h: 0,
+		tokens7d: 0,
+		usd7d: 0,
+		requests7d: 0,
+		activeSessions: 0,
+		lastActivityMs: 0,
+	};
 	if (stats === undefined) return out;
 	for (const id of ids) {
 		const s = stats.get(id);
@@ -454,6 +473,9 @@ function sumLocal(
 		out.requests += s.monthRequests;
 		out.usd += s.monthUsd;
 		out.requests5h += s.requests5h;
+		out.tokens7d += s.tokens7d;
+		out.usd7d += s.usd7d;
+		out.requests7d += s.requests7d;
 		out.activeSessions += s.activeSessions;
 		if (s.lastActivityMs > out.lastActivityMs) out.lastActivityMs = s.lastActivityMs;
 	}
@@ -496,6 +518,9 @@ export function referenceSyntheticModels(stats?: Map<string, SyntheticLocalModel
 			piMonthRequests: local.requests,
 			piMonthUsd: local.usd,
 			pi5hRequests: local.requests5h,
+			pi7dTokens: local.tokens7d,
+			pi7dUsd: local.usd7d,
+			pi7dRequests: local.requests7d,
 			activeSessions: local.activeSessions,
 			lastActivityMs: local.lastActivityMs,
 		};
@@ -572,6 +597,9 @@ export function parseSyntheticModels(
 			piMonthRequests: local.requests,
 			piMonthUsd: local.usd,
 			pi5hRequests: local.requests5h,
+			pi7dTokens: local.tokens7d,
+			pi7dUsd: local.usd7d,
+			pi7dRequests: local.requests7d,
 			activeSessions: local.activeSessions,
 			lastActivityMs: local.lastActivityMs,
 		});

@@ -25,38 +25,60 @@ tab shown before and a reload lands on it. Viewers who are not owners never see 
     sessions are set to, grouped by provider and model, with session counts, busy / idle / offline workers from the
     live host agents, the current route status like `PEAK 2×` or `PLAN / WEEK HIGH`, the per-1M rate and
     `TOP PICK` / `SAVE PICK` tags; busy models first, up to six rows), **Top pick now** (the model to use right now —
-    the preferred DeepSeek model when usable, otherwise the best usable fallback — with its badge, reason, rate,
-    `IN USE` tag and the id to pick in Pi) and **Top alternative to save** (the best quota-value model among usable
-    candidates with coding capability ≥ 70, with its rate next to the top pick's rate).
+    the preferred DeepSeek model when usable, the best usable fallback, or the best fit for the selected work
+    categories — with its badge, reason, rate, availability, recent use, runway, safety score, `IN USE` tag and the
+    id to pick in Pi) and **Top alternative to save** (the best quota-value model among usable candidates with
+    coding capability ≥ 70, with its rate next to the top pick's rate).
   - **The answer** — one headline verdict for the preferred model **DeepSeek V4.1 Flash 1214**: `USE DEEPSEEK NOW`
-    (on Synthetic Go or OpenCode Go, whichever is the better flat-rate route), `PEAK 2× FOR 1h 30m` (usable now but
+    (on Synthetic Go or OpenCode Go, whichever route has the higher safety score), `PEAK 2× FOR 1h 30m` (usable now but
     at OpenCode Go's 2× peak pricing with a live countdown to flat rate), `WAIT 1h 30m` (both routes blocked, with
     the soonest reset time), or `DEEPSEEK NOT AVAILABLE`. The banner also names the exact model id to pick in Pi
     (e.g. `Synthetic → syn:large:text (or hf:deepseek-ai/DeepSeek-V4.1-Flash-1214)` or
-    `OpenCode Go → deepseek-v4.1-flash`).
-  - **DeepSeek on your providers** — one row per provider (Synthetic Go, OpenCode Go) with status (`USE NOW`,
-    `PEAK 2×`, `PLAN / WEEK HIGH`, `RATE LIMITED (5-hour)`, `MODEL CAP HIGH`, …), the per-1M token rate (plan rate
-    vs usage-based on Synthetic; base rate with the active peak multiplier on Go), the quota/allowance line, and the
-    reset/flat-rate time in the viewer's local timezone with a live countdown. Synthetic is preferred when both are
-    healthy (subscription-discounted rate, no peak multiplier); a healthy OpenCode Go route is used when Synthetic's
-    plan window is ≥ 90% used or limited; a near-full model cap on Go (`~% of its $/mo cap used in Pi`) or a near-full
-    Synthetic Go allowance (≥ 85% of the model's tokens/mo used in Pi) turns the route into `quota`.
+    `OpenCode Go → deepseek-v4.1-flash`). When work categories are selected and another model clearly fits them
+    better, the answer adds a **best fit for your work** line and the Top pick now card switches to it.
+  - **DeepSeek on your providers + headroom, recent use and runway** — one row per provider (Synthetic Go,
+    OpenCode Go) showing:
+    - status (`USE NOW`, `PEAK 2×`, `PLAN / WEEK HIGH`, `RATE LIMITED (5-hour)`, `MODEL CAP HIGH`, …) and the per-1M
+      token rate (plan rate vs usage-based on Synthetic; base rate with the active peak multiplier on Go);
+    - **Available now** — what is left on each provider for the model (Synthetic plan/week % and the model's monthly
+      Go allowance %/tokens; OpenCode Go weekly/monthly/5h meters and the model's remaining monthly cap);
+    - **Recent use** — local Pi usage on that provider from worker transcripts: the last **7 UTC days** (tokens,
+      requests, API value) plus the rolling **last 24 hours**, and per-model 7-day figures (tokens/USD for Synthetic,
+      7-day spend and requests for OpenCode Go);
+    - **Runway & safety** — how long the quota lasts at the recent pace, projected to a **80% planning ceiling** (so
+      you switch before the 90% hard cutoff): Synthetic's weekly pool is projected against its ~14.3%/day
+      regeneration (+2% steps over a week), its monthly token allowance against the 7-day/24h token burn; OpenCode Go's
+      weekly/monthly/5h meters against their elapsed-window pace and reset times, and the model's monthly cap against
+      its 7-day spend. A **safety score 0–100** = 55% headroom to the hard limit + 45% runway (a week of runway scores
+      full runway marks; steady/recovering burn counts as full). When both providers are usable for DeepSeek, the
+      higher safety score wins (previously Synthetic always won); a near-full model cap on Go (`~% of its $/mo cap
+      used in Pi`) or a near-full Synthetic Go allowance (≥ 85% of the model's tokens/mo used in Pi) turns the route
+      into `quota`; ≥ 90% on a window or a limited window blocks it.
+  - **What are you going to be doing? (work categories, pick one or more)** — chips for **Agent Programming Work**,
+    **General Research**, **Building Video or Graphics** and **Music**; selecting any number re-ranks the picks and
+    can change the top pick to the best fit for that workload mix. Each category has its own 0–100 fit score from the
+    research snapshot (agent: coding-agent + engineering + coding strength; research: reasoning + context window +
+    coding; graphics: reasoning + creative/vision signals + web/design arenas; music: reasoning + creative/multimodal
+    signals, as neither provider lists a dedicated music model). A row of best-fit cards shows the best model for each
+    category (click one to toggle it), and selecting a category raises the capability weight to 0.85 with the same
+    safety penalty so quota room still matters.
   - **Best next choice when DeepSeek isn't the right pick** — up to four ranked fallback models from both providers
     (never Contributor/training-data models, never DeepSeek itself, one model per family so a model and its `-fast`
     or 1.4/1.5 sibling don't both show), each with a "why" line (`Top-tier coding · cheap on quota`), the provider,
     rate, context window, current quota/allowance usage, local Pi sessions, the research basis (`AA coding-agent
-    49 · Design Arena code 1408 · …`) and the id to pick in Pi.
-  - **Language profiles** — chips for `All-round`, `Python`, `TypeScript`, `JavaScript`, `Rust`, `Go` re-rank the
-    fallbacks: Rust weights raw coding strength most (0.75), Go 0.68, Python 0.60, TypeScript/JavaScript 0.52 and also
-    blend in the Design Arena web/full-stack score, All-round 0.62. Five summary cards show the best pick for each of
-    your five languages at a glance (click one to switch to it).
+    49 · Design Arena code 1408 · …`), workload fit when selected, and the id to pick in Pi.
+  - **Language profiles** — chips for `All-round`, `Python`, `TypeScript`, `JavaScript`, `Rust`, `Go`, `Blood` re-rank
+    the fallbacks: Rust and Blood weight raw coding strength most (0.75 / 0.72), Go 0.68, Python 0.60,
+    TypeScript/JavaScript 0.52 and also blend in the Design Arena web/full-stack score, All-round 0.62. Six summary
+    cards show the best pick for each of your six languages at a glance (click one to switch to it).
   - **Research basis** — coding strength comes from a baked snapshot (Dec 2026) of the providers' own model
     descriptions, the Artificial Analysis indices (intelligence, coding-agent, engineering) and the Design Arena
     arena scores (code categories, full-stack, website) as published on OpenRouter, matched by model id, slug or
     display name (quantization suffixes like `-FP8` ignored). Models missing from the snapshot default to 50/100.
     Quota value, headroom and wait times come from the live snapshot (rates, estimated 5-hour requests, monthly caps
     or Go allowances, peak multipliers, plan meters and local Pi usage). Score = `(capability × w + quota value ×
-    (1 − w)) × (0.55 + 0.45 × headroom)`.
+    (1 − w)) × safety factor` where the safety factor is `0.7 + 0.3 × safety/100` and safety combines headroom with
+    the recent-use runway.
 - **`OpenCode Go Usage` tab** — 5-hour rolling, weekly and monthly allowance meters from OpenCode's live `/zen/go/v1/usage` API (`% used`, `% left`, progress bar, `OK` / `RATE LIMITED` status and reset countdown). Uses the `opencode-go` model provider's key decrypted read-only on the server from Pi Roam's local file vault (or `OPENCODE_API_KEY`); the key never leaves the server or appears in the snapshot. Has its own **Refresh** button and refreshes with the dashboard's global refresh / 20-second auto-refresh.
   - **Per-model limits & token rates** — every Go model's monthly dollar cap on Go (with Go Plus alongside), OpenCode's estimated requests per 5 hours, and live input/output/cache rates per 1M tokens from `/zen/go/v1/models` (with a built-in reference catalog fallback if `/models` is unreachable). Highlights scheduled price multipliers (e.g. DeepSeek's 2× weekday UTC peak windows) and shows the effective rate during peak.
   - **Your usage per model** — read-only aggregation of local Pi worker transcripts (`pi.assistant` token costs in the current billing month and last 5 hours) and active non-archived conversation model assignments, shown against each model's monthly dollar cap. Labeled as Pi-only estimates since usage outside Pi Roam (e.g. OpenCode CLI) isn't visible locally.
