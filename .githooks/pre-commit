@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Pre-commit secret scan for jpj-roam-status-dashboard.
+#
+# Runs TruffleHog over (1) the files in this commit (tracked + staged) and (2) the whole git history, and blocks the
+# commit if any credential, token or key is found. Enable the hook once per clone:
+#
+#   git config core.hooksPath .githooks
+#
+# TruffleHog is looked up from $TRUFFLEHOG_BIN, then PATH, then ~/.local/bin/trufflehog. Install it from
+# https://github.com/trufflesecurity/trufflehog (single binary). The scan runs with --no-update --no-verification, so
+# it never touches the network. If you must commit without it, use `git commit --no-verify` deliberately.
+
+set -u
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || {
+	echo "pre-commit: not inside a git work tree" >&2
+	exit 1
+}
+cd "$root" || exit 1
+
+find_trufflehog() {
+	if [ -n "${TRUFFLEHOG_BIN:-}" ] && [ -x "$TRUFFLEHOG_BIN" ]; then
+		printf '%s\n' "$TRUFFLEHOG_BIN"
+		return 0
+	fi
+	if command -v trufflehog >/dev/null 2>&1; then
+		command -v trufflehog
+		return 0
+	fi
+	local candidate
+	for candidate in "$HOME/.local/bin/trufflehog" /usr/local/bin/trufflehog /usr/bin/trufflehog; do
+		if [ -x "$candidate" ]; then
+			printf '%s\n' "$candidate"
+			return 0
+		fi
+	done
+	return 1
+}
+
+th=$(find_trufflehog) || {
+	echo "pre-commit: trufflehog not found — refusing to commit without a secret scan." >&2
+	echo "  Install TruffleHog (https://github.com/trufflesecurity/trufflehog) or set TRUFFLEHOG_BIN." >&2
+	exit 1
+}
+
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+
+echo "pre-commit: TruffleHog secret scan…"
+
+fail=0
+
+# 1. Every file in this commit: everything tracked plus anything staged right now, existing on disk.
+{
+	git ls-files -z
+	git diff --cached --name-only --diff-filter=ACMR -z
+} | sort -zu | while IFS= read -r -d '' file; do
+	if [ -n "$file" ] && [ -f "$file" ]; then
+		printf '%s\0' "$file"
+	fi
+done >"$tmp/paths.z"
+
+if [ -s "$tmp/paths.z" ]; then
+	if ! xargs -0 "$th" filesystem --no-update --no-verification --fail --fail-on-scan-errors --log-level=-1 \
+		<"$tmp/paths.z" >"$tmp/fs.out" 2>"$tmp/fs.err"; then
+		echo "pre-commit: TruffleHog found a possible secret in the files being committed:" >&2
+		cat "$tmp/fs.out" "$tmp/fs.err" >&2
+		fail=1
+	fi
+fi
+
+# 2. The whole git history (so nothing already committed can carry a secret in unnoticed).
+if git rev-parse --verify HEAD >/dev/null 2>&1; then
+	if ! "$th" git "file://$root" --no-update --no-verification --fail --fail-on-scan-errors --log-level=-1 \
+		>"$tmp/git.out" 2>"$tmp/git.err"; then
+		echo "pre-commit: TruffleHog found a possible secret in git history:" >&2
+		cat "$tmp/git.out" "$tmp/git.err" >&2
+		fail=1
+	fi
+fi
+
+if [ "$fail" -ne 0 ]; then
+	echo "pre-commit: commit blocked — remove the secret (and rotate it if it was ever real)." >&2
+	echo "pre-commit: to bypass deliberately: git commit --no-verify" >&2
+	exit 1
+fi
+
+echo "pre-commit: TruffleHog found no secrets."
