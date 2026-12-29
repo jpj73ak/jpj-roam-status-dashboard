@@ -10,3 +10,6 @@ npm-debug.log*
 .DS_Store
 coverage/
 *.tsbuildinfo
+
+# local notes, not part of the plugin
+UPDATE_DASHBOARD_RECOMMENDATIONS.md
