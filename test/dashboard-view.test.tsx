@@ -8,6 +8,7 @@ import type { HostAgent, HostInfo, LogInfo, OpenCodeGoInfo, SyntheticInfo, Updat
 import { DashboardApp } from "../contract.ts";
 import { referenceGoModels } from "../go-models.ts";
 import { formatAgo, formatBytesIec, formatRate, HostSection } from "../host-view.tsx";
+import { SubscriptionMonitorSection } from "../monitor-view.tsx";
 import { parseUpdateRuns } from "../parse.ts";
 import { RecommendSection } from "../recommend-view.tsx";
 import { referenceSyntheticModels } from "../synthetic-models.ts";
@@ -669,6 +670,63 @@ it("shows headroom, recent use and runway per route, Blood, and workload categor
 	);
 });
 
+it("draws the AI Subscription Monitor tab with plan cost, 7-day value and the next tier up", async () => {
+	const page = await componentPage({ as: "owner" });
+	const now = Date.parse("2026-12-29T03:00:00.000Z");
+	const fixtures = recommendFixtures(now);
+	const go: OpenCodeGoInfo = {
+		...fixtures.go,
+		rolling: { status: "ok", percent: 77, resetsAt: "2026-12-30T03:06:20.000Z" },
+		weekly: { status: "rate-limited", percent: 100, resetsAt: "2027-01-04T00:00:00.000Z" },
+		monthly: { status: "ok", percent: 73, resetsAt: "2027-01-23T20:51:03.000Z" },
+		recent: {
+			days: [],
+			usd7d: 13.53,
+			requests7d: 678,
+			tokens7d: 100_069_503,
+			usd24h: 9.35,
+			requests24h: 535,
+			tokens24h: 83_816_912,
+		},
+	};
+	const synth: SyntheticInfo = {
+		...fixtures.synth,
+		recent: {
+			days: [],
+			usd7d: 1.73,
+			requests7d: 136,
+			tokens7d: 24_417_431,
+			usd24h: 1.73,
+			requests24h: 136,
+			tokens24h: 24_417_431,
+		},
+	};
+	page.render(<SubscriptionMonitorSection go={go} synth={synth} now={now} onRefresh={() => {}} refreshing={false} />);
+	await page.screen.findByRole("heading", { name: "AI Subscription Monitor" });
+	// Plans: OpenCode Go $10 + Synthetic Standard $30 = $40/mo.
+	const plans = document.querySelector("[data-monitor-tile='plans']")?.textContent ?? "";
+	assert.ok(plans.includes("$40/mo"));
+	assert.ok(plans.includes("Standard"));
+	// One at its limit: OpenCode Go's weekly window is spent, Synthetic carries the work.
+	assert.equal(document.querySelector("[data-monitor-advice]")?.getAttribute("data-monitor-advice"), "warn");
+	assert.match(document.querySelector("[data-monitor-headline]")?.textContent ?? "", /OpenCode Go is at its limit/);
+	assert.ok(document.querySelector("[data-monitor-provider='opencode-go']") !== null);
+	assert.ok(document.querySelector("[data-monitor-meter='weekly']") !== null);
+	// The next tier up is named per provider, with its price.
+	const upgrades = Array.from(document.querySelectorAll("[data-monitor-upgrade]")).map((el) => el.textContent ?? "");
+	assert.equal(upgrades.length, 2);
+	assert.match(upgrades[0] ?? "", /Go Plus \$40\/mo/);
+	assert.match(upgrades[1] ?? "", /Big \$90\/mo/);
+	// The plan ladder marks the current plans.
+	const ladderCurrent = Array.from(document.querySelectorAll("[data-monitor-ladder-row]"))
+		.filter((el) => (el.textContent ?? "").includes("CURRENT"))
+		.map((el) => el.getAttribute("data-monitor-ladder-row"));
+	assert.deepEqual(ladderCurrent, ["opencode-go-go", "synthetic-standard"]);
+	// Synthetic model allowances scale to the Standard plan (3.33× the Go reference: 2.20B → 7.33B).
+	const gptRow = document.querySelector("[data-monitor-model-row='openai/gpt-oss-120b']");
+	assert.match(gptRow?.textContent ?? "", /7\.33B/);
+});
+
 it("draws the registered dashboard app view with page tabs over the live snapshot", async () => {
 	const page = await componentPage({ as: "owner", address: `/?app=${DashboardApp}` });
 	// The page's frame draws what the address shows; here the registered app's view is drawn over the same hold.
@@ -677,14 +735,22 @@ it("draws the registered dashboard app view with page tabs over the live snapsho
 	await page.loaded();
 	assert.ok(document.querySelector("[data-dashboard-page]") !== null);
 	// Page tabs: Top Pick Now is the start tab; each provider, Host Stats and the update log live in their own tabs.
-	assert.equal(document.querySelectorAll("[data-dashboard-tab]").length, 6); // owners also get the Access tab
+	assert.equal(document.querySelectorAll("[data-dashboard-tab]").length, 7); // owners also get the Access tab
 	assert.deepEqual(
 		Array.from(document.querySelectorAll("[data-dashboard-tab]")).map((el) => el.getAttribute("data-dashboard-tab")),
-		["now", "go", "synthetic", "host", "log", "access"],
+		["now", "go", "synthetic", "monitor", "host", "log", "access"],
 	);
 	assert.deepEqual(
 		Array.from(document.querySelectorAll("[data-dashboard-tab]")).map((el) => el.textContent?.trim()),
-		["Top Pick Now", "OpenCode Go Usage", "Synthetic Go Usage", "Host Stats", "Update log", "Access"],
+		[
+			"Top Pick Now",
+			"OpenCode Go Usage",
+			"Synthetic Go Usage",
+			"AI Subscription Monitor",
+			"Host Stats",
+			"Update log",
+			"Access",
+		],
 	);
 	assert.equal(document.querySelector("[data-dashboard-tab-shown]")?.getAttribute("data-dashboard-tab-shown"), "now");
 	assert.ok(document.querySelector("[data-card='recommend']") !== null);
@@ -712,6 +778,11 @@ it("draws the registered dashboard app view with page tabs over the live snapsho
 	await page.screen.findByRole("heading", { name: "Synthetic usage" });
 	assert.ok(document.querySelector("[data-card='synthetic']") !== null);
 	assert.ok(document.querySelector("[data-card='opencode-go']") === null);
+
+	await page.user.click(await page.screen.findByRole("tab", { name: "AI Subscription Monitor" }));
+	await page.screen.findByRole("heading", { name: "AI Subscription Monitor" });
+	assert.ok(document.querySelector("[data-card='subscription-monitor']") !== null);
+	assert.ok(document.querySelector("[data-card='synthetic']") === null);
 
 	await page.user.click(await page.screen.findByRole("tab", { name: "Update log" }));
 	await page.screen.findByRole("button", { name: "View raw log" });

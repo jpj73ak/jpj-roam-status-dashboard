@@ -43,7 +43,7 @@ it("draws the dashboard app at its address for the owner with live data", async 
 		assert.notEqual((await page.browser.text("[data-last-checked]")).trim(), "");
 
 		// Top Pick Now is the start tab: a live DeepSeek verdict, both provider routes and ranked fallback picks.
-		await page.browser.wait("document.querySelectorAll('[data-dashboard-tab]').length === 6");
+		await page.browser.wait("document.querySelectorAll('[data-dashboard-tab]').length === 7");
 		assert.equal(
 			await page.browser.evaluate<string>(
 				"JSON.stringify(Array.from(document.querySelectorAll('[data-dashboard-tab]')).map((el) => el.textContent.trim()))",
@@ -52,6 +52,7 @@ it("draws the dashboard app at its address for the owner with live data", async 
 				"Top Pick Now",
 				"OpenCode Go Usage",
 				"Synthetic Go Usage",
+				"AI Subscription Monitor",
 				"Host Stats",
 				"Update log",
 				"Access",
@@ -124,6 +125,20 @@ it("draws the dashboard app at its address for the owner with live data", async 
 		// The weekly credit pool vs per-model allowance note is shown in the advice panel and under the table.
 		assert.ok(await page.browser.evaluate("document.querySelector(\"[data-synth-credit-note='panel']\") !== null"));
 		assert.ok((await page.browser.text("[data-synth-credit-note='table']")).includes("shared weekly credit pool"));
+
+		// The AI Subscription Monitor tab puts both plans side by side at `/-/monitor`.
+		await page.browser.click("[data-dashboard-tab='monitor']");
+		await page.browser.wait("document.querySelector(\"[data-card='subscription-monitor']\") !== null");
+		assert.ok(await page.browser.evaluate("location.pathname.endsWith('/-/monitor')"));
+		assert.ok((await page.browser.text("[data-card='subscription-monitor']")).includes("AI Subscription Monitor"));
+		assert.ok(await page.browser.evaluate("document.querySelector('[data-monitor-tile=\"plans\"]') !== null"));
+		assert.ok(await page.browser.evaluate("document.querySelector('[data-monitor-ladder]') !== null"));
+		assert.ok(
+			await page.browser.evaluate("document.querySelector('[data-monitor-provider=\"opencode-go\"]') !== null"),
+		);
+		assert.ok(
+			await page.browser.evaluate("document.querySelector('[data-monitor-provider=\"synthetic\"]') !== null"),
+		);
 
 		// The Host Stats tab draws live CPU/memory/disk/network tiles, agents and top apps, at `/-/host`.
 		await page.browser.click("[data-dashboard-tab='host']");

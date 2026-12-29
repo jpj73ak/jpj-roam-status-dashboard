@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.8.3]
+
+- **New `AI Subscription Monitor` tab** (`/-/monitor`): both subscriptions (OpenCode Go and Synthetic) on one page to
+  decide whether to stay, drop a tier or move up:
+  - **Summary tiles** — combined plan cost ($10 Go + $30 Standard = $40/mo), 7-day usage value with the 30-day pace,
+    7-day tokens/requests, and **value vs plan** (30-day usage value ÷ plan cost).
+  - **When to change level** advice panel across both accounts — `BOTH AT LIMIT`, `ONE AT LIMIT`, `WATCH` (a window
+    at ≥ 75%), `BELOW PLAN COST` or `ROOM TO WORK` — with the next tier up per provider (Go → Go Plus $40/mo mostly
+    4× caps; Standard → Big $90/mo 3× the allowance), each with a concrete model example, plus the rules of thumb.
+  - **Both subscriptions side by side** — plan pill, what the tier provides, live quota meters with bars and reset
+    countdowns, and last 7 days of local Pi usage per provider.
+  - **Plan ladder** — every tier of both providers with its price, what it provides and a `CURRENT` tag on the two
+    plans in use; **Model cost on the current plan** — Synthetic allowances scaled from the Go reference to the
+    current plan (×3.33 for Standard), cheapest $ per 1M tokens first, with subscription rates and Pi usage.
+  - Plans and tiers live in `subscriptions.ts` (`CURRENT_PLANS` = `go` + `standard`; change the two ids when you
+    change plan).
+
 ## [0.8.2]
 
 - **Top Pick Now layout**: moved the "Best next choice when DeepSeek isn't the right pick" section (language chips, summary

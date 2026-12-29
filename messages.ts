@@ -17,6 +17,7 @@ export const messages = updateDashboardPlugin.messages({
 		tabHost: "Host Stats",
 		tabGo: "OpenCode Go Usage",
 		tabSynthetic: "Synthetic Go Usage",
+		tabMonitor: "AI Subscription Monitor",
 		tabAccess: "Access",
 	},
 	de: {
@@ -33,6 +34,7 @@ export const messages = updateDashboardPlugin.messages({
 		tabHost: "Host-Statistik",
 		tabGo: "OpenCode Go Nutzung",
 		tabSynthetic: "Synthetic Go Nutzung",
+		tabMonitor: "KI-Abo-Monitor",
 		tabAccess: "Zugriff",
 	},
 });

@@ -1,11 +1,11 @@
-// The Status Dashboard app's piece of the address: which page tab is open (`/-/go`, `/-/synthetic`, `/-/host`,
-// `/-/log`, `/-/access`), so Back returns to the tab shown before and a reload lands on it. No segments is the start
-// tab (Top Pick Now).
+// The Status Dashboard app's piece of the address: which page tab is open (`/-/go`, `/-/synthetic`, `/-/monitor`,
+// `/-/host`, `/-/log`, `/-/access`), so Back returns to the tab shown before and a reload lands on it. No segments is
+// the start tab (Top Pick Now).
 
 import type { RouteShape } from "@earendil-works/pi-roam/v1/web";
 
 /** The dashboard's page tabs, in bar order. */
-export const DASHBOARD_TABS = ["now", "go", "synthetic", "host", "log", "access"] as const;
+export const DASHBOARD_TABS = ["now", "go", "synthetic", "monitor", "host", "log", "access"] as const;
 export type DashboardTab = (typeof DASHBOARD_TABS)[number];
 /** The tab drawn with no piece in the address. */
 export const DASHBOARD_START_TAB: DashboardTab = "now";

@@ -3,6 +3,7 @@
 Read-only live status dashboard for a Pi Roam installation (`ops.update-dashboard`), with page tabs: **Top Pick Now**
 (which provider/model to use right now for the preferred model DeepSeek V4.1 Flash 1214, and the best next choice for
 coding work), **OpenCode Go Usage** with per-model limits, **Synthetic Go Usage** (synthetic.new) with Go plan limits,
+**AI Subscription Monitor** (both subscriptions' plans side by side: cost, 7-day value and the next tier to move to),
 **Host Stats** (CPU, memory, disk, network graphs, the agents running and the top apps by CPU / memory), the **Update
 log** from `/home/pi_agent/pi-update.log`, and the owner-only **Access** panel.
 
@@ -15,8 +16,8 @@ Tailscale Roam panel.
 ## Page tabs
 
 The dashboard is split into `Tabs` (Elanor/Base UI tabs) and the open tab is part of the address (`/-/go`,
-`/-/synthetic`, `/-/host`, `/-/log`, `/-/access`; no segment is Top Pick Now, the start tab), so Back returns to the
-tab shown before and a reload lands on it. Viewers who are not owners never see the **Access** tab.
+`/-/synthetic`, `/-/monitor`, `/-/host`, `/-/log`, `/-/access`; no segment is Top Pick Now, the start tab), so Back
+returns to the tab shown before and a reload lands on it. Viewers who are not owners never see the **Access** tab.
 
 ## What it shows
 
@@ -109,6 +110,28 @@ tab shown before and a reload lands on it. Viewers who are not owners never see 
   - A key is found read-only from Pi's `models.json` (`providers.synthetic.apiKey`, plain or `$VAR`), then Pi's
     `auth.json` (`synthetic.key`), then `SYNTHETIC_API_KEY`. Like the OpenCode key it is redacted from every error and
     never enters the snapshot.
+- **`AI Subscription Monitor` tab** — both subscriptions on one page, to decide whether to stay, drop a tier or move
+  up (live snapshot data only; the plans are the constants in `subscriptions.ts`):
+  - **Summary tiles** — **Plan cost** (`OpenCode Go Go $10 + Synthetic Standard $30 = $40/mo`), **7-day usage value
+    (Pi)** with its 30-day projection, **7-day tokens / requests**, and **Value vs plan** (`30-day usage value ÷ plan
+    cost`; under 1× means the plans cost more than pay-as-you-go would).
+  - **When to change level** advice panel — one plain-language verdict across both accounts: `BOTH AT LIMIT` /
+    `ONE AT LIMIT` (naming the provider at its limit, its reset countdown and what the other provider is at) /
+    `WATCH` (a window at 75% or more) / `BELOW PLAN COST` / `ROOM TO WORK`. Below it, **the next tier up** per
+    provider with its price and what it adds — OpenCode Go → **Go Plus $40/mo** (per-model monthly caps raised,
+    mostly 4× with the flagship cap example) and Synthetic Standard → **Big $90/mo** (3× the Standard allowance with
+    the top model's tokens/mo example) — plus the rules of thumb (move up at 75% of a weekly window in the first 3
+    days or past ~2× plan price; drop below 1×).
+  - **Both subscriptions side by side** — plan pill (`Go $10/mo`, `Standard $30/mo`), what the tier provides (model
+    count, windows, caps/credit pool), live quota meters (OpenCode Go 5-hour rolling / weekly / monthly; Synthetic
+    `Plan / week`, `Subscription requests`, …) with progress bars, status and reset countdown, and the last 7 days of
+    local Pi usage (tokens, requests, API value and its monthly pace).
+  - **Plan ladder** — every tier of both providers (Go / Go Plus; Go / Standard / Big) with its price, what it
+    provides (e.g. `GLM-5.3 $200/mo` → `$400/mo` caps; `7.33B` → `22.00B tokens/mo` on the top allowance) and a
+    `CURRENT` tag on the two plans in use.
+  - **Model cost on the current plan** — every Synthetic model with an allowance, scaled from the Go-plan reference
+    to the current plan (×3.33 for Standard), cheapest `$ per 1M tokens` first: allowance/mo, API value/mo, `$ / 1M
+    tokens`, subscription input/output rate and this month's Pi usage with the % of allowance used.
 - **`Host Stats` tab** — live host health, all read-only from `/proc`, `statfs` and Pi's own `store.sqlite`:
   - **Metric tiles** — one card each for **CPU** (busy %, per-core bars, load average, user/system/iowait split,
     model and core count), **Memory** (used % and GiB used / total, cache, buffers, free, swap when present), **Disk**
@@ -141,8 +164,8 @@ buttons.
 ## Opening it
 
 - Click the **Status Dashboard** tile on **Home**, or pick **Status Dashboard** from Switch app / the corner app menu.
-- Direct address: `/?app=ops.update-dashboard.dashboard` (Top Pick Now; other tabs: `/-/go`, `/-/synthetic`, `/-/host`,
-  `/-/log`, `/-/access`).
+- Direct address: `/?app=ops.update-dashboard.dashboard` (Top Pick Now; other tabs: `/-/go`, `/-/synthetic`,
+  `/-/monitor`, `/-/host`, `/-/log`, `/-/access`).
 
 ## Safety and permissions
 

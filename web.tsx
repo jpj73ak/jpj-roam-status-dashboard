@@ -1,8 +1,8 @@
 // Page facet of `ops.update-dashboard`: the "Update Dashboard" app, its Home tile, a dashboard item view and the
 // dashboard screen, in page tabs: Top Pick Now (preferred model + best next choice), OpenCode Go usage with per-model
-// limits and switch advice, Synthetic Go usage, Host Stats (CPU, memory, disks, network, agents, top apps), the update
-// log and the owner access panel. All data comes from the server facet's `UpdateDashboard` remote object; the page
-// runs no commands.
+// limits and switch advice, Synthetic Go usage, the AI Subscription Monitor (both plans, value and the next tier),
+// Host Stats (CPU, memory, disks, network, agents, top apps), the update log and the owner access panel. All data
+// comes from the server facet's `UpdateDashboard` remote object; the page runs no commands.
 
 import { Button, Card, Heading, Tabs } from "@earendil-works/elanor-react";
 import { BACKGROUND_CONTEXT, defineFacet, type PersonId, Translations } from "@earendil-works/pi-roam/v1";
@@ -28,6 +28,7 @@ import { UpdateDashboardTile } from "./home-tile.tsx";
 import { HostSection } from "./host-view.tsx";
 import { formatCountdown, localPeakScheduleText, nextPeakChange } from "./local-time.ts";
 import { messages } from "./messages.ts";
+import { SubscriptionMonitorSection } from "./monitor-view.tsx";
 import { formatUptime } from "./parse.ts";
 import { RecommendSection } from "./recommend-view.tsx";
 import { SyntheticSection } from "./synthetic-view.tsx";
@@ -991,16 +992,19 @@ export function OwnerAccessPanel() {
 	);
 }
 
-/** The dashboard screen's page tabs: Top Pick Now, OpenCode Go, Synthetic, Host Stats, the update log and (owners) access. */
-const TAB_LABEL_KEYS: Record<DashboardTab, "tabNow" | "tabHost" | "tabGo" | "tabSynthetic" | "logTitle" | "tabAccess"> =
-	{
-		now: "tabNow",
-		host: "tabHost",
-		go: "tabGo",
-		synthetic: "tabSynthetic",
-		log: "logTitle",
-		access: "tabAccess",
-	};
+/** The dashboard screen's page tabs: Top Pick Now, OpenCode Go, Synthetic, the subscription monitor, Host Stats, the update log and (owners) access. */
+const TAB_LABEL_KEYS: Record<
+	DashboardTab,
+	"tabNow" | "tabHost" | "tabGo" | "tabSynthetic" | "tabMonitor" | "logTitle" | "tabAccess"
+> = {
+	now: "tabNow",
+	host: "tabHost",
+	go: "tabGo",
+	synthetic: "tabSynthetic",
+	monitor: "tabMonitor",
+	log: "logTitle",
+	access: "tabAccess",
+};
 
 /** The dashboard screen, wired to the live remote object. `route` holds the open tab in the address (optional). */
 export function DashboardScreen({ route }: { route?: ViewRoute<DashboardTab> }) {
@@ -1014,6 +1018,7 @@ export function DashboardScreen({ route }: { route?: ViewRoute<DashboardTab> }) 
 	const logAction = useAction(ready);
 	const goAction = useAction(ready);
 	const syntheticAction = useAction(ready);
+	const monitorAction = useAction(ready);
 	const recommendAction = useAction(ready);
 	const [now, setNow] = useState(() => Date.now());
 	const [autoRefresh, setAutoRefresh] = useState(true);
@@ -1085,10 +1090,13 @@ export function DashboardScreen({ route }: { route?: ViewRoute<DashboardTab> }) 
 	const runSyntheticRefresh = () => {
 		void syntheticAction.run((ctx) => ready.plain.refresh({}, ctx));
 	};
+	const runMonitorRefresh = () => {
+		void monitorAction.run((ctx) => ready.plain.refresh({}, ctx));
+	};
 	const shownTab: DashboardTab = tab === "access" && !isOwner ? DASHBOARD_START_TAB : tab;
 	const tabs: readonly DashboardTab[] = isOwner
-		? ["now", "go", "synthetic", "host", "log", "access"]
-		: ["now", "go", "synthetic", "host", "log"];
+		? ["now", "go", "synthetic", "monitor", "host", "log", "access"]
+		: ["now", "go", "synthetic", "monitor", "host", "log"];
 
 	return (
 		<div style={PAGE_STYLE} data-dashboard-page data-dashboard-tab-shown={shownTab}>
@@ -1167,6 +1175,15 @@ export function DashboardScreen({ route }: { route?: ViewRoute<DashboardTab> }) 
 							now={now}
 							onRefresh={runSyntheticRefresh}
 							refreshing={syntheticAction.pending}
+						/>
+					</Tabs.Panel>
+					<Tabs.Panel value="monitor" data-dashboard-panel="monitor" style={PANEL_STYLE}>
+						<SubscriptionMonitorSection
+							go={snapshot.openCodeGo}
+							synth={snapshot.synthetic}
+							now={now}
+							onRefresh={runMonitorRefresh}
+							refreshing={monitorAction.pending}
 						/>
 					</Tabs.Panel>
 					<Tabs.Panel value="host" data-dashboard-panel="host" style={PANEL_STYLE}>
